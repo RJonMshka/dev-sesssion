@@ -1,30 +1,34 @@
 /**
- * Sandboxed cold-agent runner.
+ * Cold-agent runner: one headless Claude Code session on the owner's login
+ * (`claude -p`, LLD-agent-tier.md "Running on the subscription").
  *
- * Runs a fresh agent against a workspace with a deliberately narrow tool
- * surface. The agent is blocked from reading `.session/` and the adapter file
- * in *both* arms, so the only difference between the bootstrap and control arms
- * is the generated context injected into the prompt. Without that block the
- * control agent could simply read the session files and the arms would collapse
- * into the same condition.
- *
- * The Claude Agent SDK is deliberately not used here: it auto-loads CLAUDE.md
- * and has unrestricted filesystem access, which would contaminate arm separation.
+ * The agent is denied `.session/` and the adapter files in *both* arms, so the
+ * only difference between the bootstrap and control arms is the generated
+ * context in the opening message. Without that block the control agent could
+ * read the session files and the arms would collapse into one condition.
  *
  * @module
  */
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import Anthropic from "@anthropic-ai/sdk";
+import {
+	AGENT_MODEL,
+	AGENT_TOOLS,
+	agentArgs,
+	type ClaudeRun,
+	runClaude,
+	type Spawn,
+	type StopReason,
+	type ToolEvent,
+	type Usage,
+	type WindowReport,
+} from "./claude-cli.js";
 
-/** Model under evaluation as the coding agent. */
-const AGENT_MODEL = "claude-opus-5";
+/** Hard ceiling on agent turns, so a confused run cannot spend unbounded usage. */
+export const MAX_TURNS = 24;
 
-/** Hard ceiling on agent turns, so a confused run cannot spend unbounded tokens. */
-const MAX_TURNS = 24;
-
-/** Workspace-relative prefixes the agent may never read. */
+/** Workspace-relative paths the agent may never read, in either arm. */
 const DENIED = [".session", ".git", "CLAUDE.md", ".cursorrules", ".windsurfrules", "AGENTS.md"];
 
 /** Outcome of one cold-agent run. */
@@ -33,70 +37,21 @@ export interface ColdAgentRun {
 	readonly turns: number;
 	/** Workspace-relative paths the agent created or modified. */
 	readonly filesWritten: readonly string[];
-	/** Files the agent chose to read — the signal for context efficiency. */
+	/** Files the agent read successfully — the signal for context efficiency. */
 	readonly filesRead: readonly string[];
+	/** Every tool call in order, refused ones included (REQ-EVAL-28). */
+	readonly events: readonly ToolEvent[];
+	readonly usage: Usage;
+	/** Uncached + cache-write + cache-read (REQ-EVAL-32). */
 	readonly inputTokens: number;
 	readonly outputTokens: number;
-	readonly stoppedBecause: string;
-}
-
-/** Tool surface handed to the agent. */
-const TOOLS: Anthropic.Tool[] = [
-	{
-		name: "list_files",
-		description: "List repo-relative file paths in the project, recursively.",
-		input_schema: {
-			type: "object",
-			properties: {},
-			required: [],
-			additionalProperties: false,
-		},
-	},
-	{
-		name: "read_file",
-		description: "Read a UTF-8 text file by repo-relative path.",
-		input_schema: {
-			type: "object",
-			properties: { path: { type: "string", description: "Repo-relative path." } },
-			required: ["path"],
-			additionalProperties: false,
-		},
-	},
-	{
-		name: "write_file",
-		description: "Create or overwrite a UTF-8 text file at a repo-relative path.",
-		input_schema: {
-			type: "object",
-			properties: {
-				path: { type: "string", description: "Repo-relative path." },
-				content: { type: "string", description: "Full file contents." },
-			},
-			required: ["path", "content"],
-			additionalProperties: false,
-		},
-	},
-];
-
-/**
- * Resolves a repo-relative path inside the workspace, refusing escapes.
- *
- * @param workspaceDir - Absolute workspace root.
- * @param rel - Untrusted repo-relative path from the model.
- * @returns The absolute path.
- * @throws {Error} If the path escapes the workspace or targets a denied area.
- */
-function resolveInside(workspaceDir: string, rel: string): string {
-	if (rel.includes("\0")) throw new Error("path contains a null byte");
-	const abs = path.resolve(workspaceDir, rel);
-	const root = path.resolve(workspaceDir);
-	if (abs !== root && !abs.startsWith(root + path.sep)) {
-		throw new Error("path escapes the project root");
-	}
-	const relNorm = path.relative(root, abs).split(path.sep).join("/");
-	if (DENIED.some((d) => relNorm === d || relNorm.startsWith(`${d}/`))) {
-		throw new Error(`path ${relNorm} is not available in this environment`);
-	}
-	return abs;
+	/** The CLI's own figure at list price; nobody paid it (REQ-EVAL-55). */
+	readonly listPriceUsd: number | null;
+	/** The last usage-window report seen during the run (REQ-EVAL-51). */
+	readonly window: WindowReport | null;
+	readonly stoppedBecause: StopReason;
+	/** Isolation problems or error text, when the run did not end cleanly. */
+	readonly problems: readonly string[];
 }
 
 /**
@@ -121,113 +76,99 @@ export async function listFiles(workspaceDir: string): Promise<string[]> {
 	return out.sort();
 }
 
-/** Shared instruction — identical across arms. */
-const SYSTEM_PROMPT = [
-	"You are a software engineer working in an existing TypeScript project.",
-	"Use the tools to inspect the project and implement the requested task.",
+/** Shared instruction, appended to Claude Code's own system prompt — identical across arms. */
+const TASK_FRAMING = [
+	"You are working in an existing TypeScript project.",
 	"Match the surrounding code's conventions, imports, and error-handling style exactly.",
 	"Write real, complete implementations — never placeholders or TODOs.",
 	"When the task is complete, reply with a one-line summary and stop.",
 ].join(" ");
 
 /**
- * Runs one cold-agent attempt.
+ * Builds the opening message. Control gets the task line; bootstrap gets the
+ * generated prompt, then the same task line.
  *
- * @param opts - Workspace, task text, and the bootstrap context (null = control arm).
- * @returns What the agent did.
- * @throws {Error} If the API call fails outright.
+ * @param task - The task line.
+ * @param bootstrap - The generated prompt, or null for control.
+ * @returns The `-p` argument.
  */
-export async function runColdAgent(opts: {
+export function openingMessage(task: string, bootstrap: string | null): string {
+	if (bootstrap === null) return `Task: ${task}`;
+	return [
+		"Resuming a previous session. This is the entire context you were handed:",
+		"",
+		"---",
+		bootstrap.trim(),
+		"---",
+		"",
+		`Task: ${task}`,
+	].join("\n");
+}
+
+/** Unique paths of successful, in-workspace calls to the given tools. */
+function pathsOf(events: readonly ToolEvent[], tools: readonly string[]): string[] {
+	const out = new Set<string>();
+	for (const e of events) {
+		if (e.ok && !e.outside && e.path !== null && tools.includes(e.tool)) out.add(e.path);
+	}
+	return [...out];
+}
+
+/** What one cold-agent attempt is given. */
+export interface ColdAgentOptions {
 	readonly workspaceDir: string;
 	readonly task: string;
+	/** The generated prompt; null is the control arm. */
 	readonly bootstrap: string | null;
-}): Promise<ColdAgentRun> {
-	const client = new Anthropic();
-	const arm: "bootstrap" | "control" = opts.bootstrap === null ? "control" : "bootstrap";
+	/** Extra denied paths from the target, on top of the fixed list. */
+	readonly deny?: readonly string[];
+	readonly maxTurns?: number;
+	readonly spawn?: Spawn;
+}
 
-	const opening =
-		opts.bootstrap === null
-			? `Task: ${opts.task}`
-			: [
-					"Resuming a previous session. This is the entire context you were handed:",
-					"",
-					"---",
-					opts.bootstrap.trim(),
-					"---",
-					"",
-					`Task: ${opts.task}`,
-				].join("\n");
+/**
+ * Runs one cold-agent session and returns the raw trace.
+ *
+ * @param opts - See {@link ColdAgentOptions}.
+ * @returns The trace and why the session ended.
+ */
+export function runColdAgentTrace(opts: ColdAgentOptions): Promise<ClaudeRun> {
+	const args = agentArgs({
+		prompt: openingMessage(opts.task, opts.bootstrap),
+		tools: AGENT_TOOLS,
+		deny: [...DENIED, ...(opts.deny ?? [])],
+		appendSystemPrompt: TASK_FRAMING,
+	});
+	return runClaude({
+		cwd: opts.workspaceDir,
+		args,
+		expected: { model: AGENT_MODEL, tools: AGENT_TOOLS },
+		maxTurns: opts.maxTurns ?? MAX_TURNS,
+		...(opts.spawn === undefined ? {} : { spawn: opts.spawn }),
+	});
+}
 
-	const messages: Anthropic.MessageParam[] = [{ role: "user", content: opening }];
-	const filesWritten = new Set<string>();
-	const filesRead = new Set<string>();
-	let inputTokens = 0;
-	let outputTokens = 0;
-	let turns = 0;
-	let stoppedBecause = "max_turns";
-
-	while (turns < MAX_TURNS) {
-		turns += 1;
-		const res = await client.messages.create({
-			model: AGENT_MODEL,
-			max_tokens: 16000,
-			thinking: { type: "adaptive" },
-			output_config: { effort: "high" },
-			system: SYSTEM_PROMPT,
-			tools: TOOLS,
-			messages,
-		});
-		inputTokens += res.usage.input_tokens;
-		outputTokens += res.usage.output_tokens;
-		messages.push({ role: "assistant", content: res.content });
-
-		if (res.stop_reason !== "tool_use") {
-			stoppedBecause = res.stop_reason ?? "unknown";
-			break;
-		}
-
-		const results: Anthropic.ToolResultBlockParam[] = [];
-		for (const block of res.content) {
-			if (block.type !== "tool_use") continue;
-			const input = block.input as Record<string, unknown>;
-			try {
-				let text: string;
-				if (block.name === "list_files") {
-					text = (await listFiles(opts.workspaceDir)).join("\n");
-				} else if (block.name === "read_file") {
-					const rel = String(input.path ?? "");
-					text = await fs.readFile(resolveInside(opts.workspaceDir, rel), "utf8");
-					filesRead.add(rel);
-				} else if (block.name === "write_file") {
-					const rel = String(input.path ?? "");
-					const abs = resolveInside(opts.workspaceDir, rel);
-					await fs.mkdir(path.dirname(abs), { recursive: true });
-					await fs.writeFile(abs, String(input.content ?? ""), "utf8");
-					filesWritten.add(rel);
-					text = `wrote ${rel}`;
-				} else {
-					throw new Error(`unknown tool ${block.name}`);
-				}
-				results.push({ type: "tool_result", tool_use_id: block.id, content: text });
-			} catch (err: unknown) {
-				results.push({
-					type: "tool_result",
-					tool_use_id: block.id,
-					content: err instanceof Error ? err.message : String(err),
-					is_error: true,
-				});
-			}
-		}
-		messages.push({ role: "user", content: results });
-	}
-
+/**
+ * Runs one cold-agent attempt.
+ *
+ * @param opts - See {@link ColdAgentOptions}.
+ * @returns What the agent did.
+ */
+export async function runColdAgent(opts: ColdAgentOptions): Promise<ColdAgentRun> {
+	const run = await runColdAgentTrace(opts);
+	const t = run.trace;
 	return {
-		arm,
-		turns,
-		filesWritten: [...filesWritten],
-		filesRead: [...filesRead],
-		inputTokens,
-		outputTokens,
-		stoppedBecause,
+		arm: opts.bootstrap === null ? "control" : "bootstrap",
+		turns: t.turns,
+		filesWritten: pathsOf(t.events, ["Write", "Edit"]),
+		filesRead: pathsOf(t.events, ["Read"]),
+		events: t.events,
+		usage: t.usage,
+		inputTokens: t.inputTokens,
+		outputTokens: t.usage.output,
+		listPriceUsd: t.listPriceUsd,
+		window: t.window,
+		stoppedBecause: run.stoppedBecause,
+		problems: run.problems,
 	};
 }

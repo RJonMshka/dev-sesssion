@@ -9,3 +9,9 @@ assert against these as captured output.
 - `probe-isolated.jsonl` — the final flag set (must pass).
 - `probe-deny-rules.jsonl` — final flags plus deny rules: denied Reads,
   Grep and Glob that never surface the denied canaries.
+- `structured-output.jsonl` — a tool-less call with `--json-schema`: init
+  lists only `StructuredOutput`, and the answer is the result event's
+  `structured_output`.
+
+Stream shape worth knowing: each content block arrives as its own `assistant`
+event, so one turn is one distinct `message.id`, not one event.

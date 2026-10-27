@@ -10,9 +10,11 @@
  * pairwise comparison between them — scoring each arm in isolation could not
  * resolve a difference at all.
  *
- * Requires `ANTHROPIC_API_KEY` (or an `ant auth login` profile).
+ * Every model call is a `claude -p` session on the owner's Claude Code login;
+ * nothing here takes an API key (LLD-agent-tier.md, REQ-EVAL-46).
  *
  * Usage: `pnpm eval:agent [--version 2.2.1] [--only <ablation-id>] [--tag <label>]`
+ *        `pnpm eval:agent --mode smoke` — re-checks isolation on this CLI version (REQ-EVAL-58)
  *
  * `--tag` keeps repeat runs of the same version in separate reports. Repeating
  * an identical configuration is the only way to estimate run-to-run variance,
@@ -35,6 +37,7 @@ import { newTypeErrors, verifyWorkspace } from "./checks/verification.js";
 import { listFiles, runColdAgent } from "./harness/cold-agent.js";
 import { ensureFixtureDeps, linkDeps } from "./harness/fixture-deps.js";
 import { type InstalledCli, installPublishedCli } from "./harness/published-cli.js";
+import { runSmoke } from "./harness/smoke.js";
 import { prepareWorkspace, restoreTree, snapshotTree } from "./harness/workspace.js";
 import { TARGETS } from "./targets.js";
 import type { Ablation } from "./types.js";
@@ -149,6 +152,8 @@ function armLine(r: ArmRun, scores: readonly DimensionScore[]): string {
  */
 async function main(): Promise<void> {
 	const argv = process.argv.slice(2);
+	const modeIdx = argv.indexOf("--mode");
+	if (modeIdx !== -1 && argv[modeIdx + 1] === "smoke") return smoke();
 	const vIdx = argv.indexOf("--version");
 	const version = vIdx !== -1 ? (argv[vIdx + 1] ?? DEFAULT_VERSION) : DEFAULT_VERSION;
 	const onlyIdx = argv.indexOf("--only");
@@ -261,6 +266,22 @@ async function main(): Promise<void> {
 	const out = path.join(reportDir, `agent-${version}${suffix}.json`);
 	await fs.writeFile(out, `${JSON.stringify({ version, rows }, null, 2)}\n`, "utf8");
 	process.stdout.write(`Report: ${path.relative(REPO_ROOT, out)}\n`);
+}
+
+/**
+ * Smoke mode: one canary session, pass or fail (REQ-EVAL-58).
+ *
+ * @returns Resolves once the verdict is printed; sets a failing exit code on fail.
+ */
+async function smoke(): Promise<void> {
+	const v = await runSmoke();
+	const price = v.listPriceUsd === null ? "?" : `$${v.listPriceUsd.toFixed(2)}`;
+	const window = v.fiveHour === null ? "?" : `${String(Math.round(v.fiveHour * 100))}%`;
+	process.stdout.write(
+		`smoke: ${v.pass ? "PASS" : "FAIL"} · list-price ${price} · five-hour window ${window}\n`,
+	);
+	for (const p of v.problems) process.stdout.write(`  - ${p}\n`);
+	if (!v.pass) process.exitCode = 1;
 }
 
 main().catch((err: unknown) => {

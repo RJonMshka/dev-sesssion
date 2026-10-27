@@ -24,10 +24,7 @@
  * @module
  */
 
-import Anthropic from "@anthropic-ai/sdk";
-
-/** Judge model. */
-const JUDGE_MODEL = "claude-opus-5";
+import { askStructured } from "../harness/claude-cli.js";
 
 /** Which arm a candidate came from. Never shown to the judge. */
 export type Arm = "bootstrap" | "control";
@@ -146,7 +143,7 @@ export interface PositionalVerdict {
  * Produces one positional verdict for a dimension and an ordered candidate pair.
  *
  * Injectable so the arm mapping and the order-swap logic can be tested against
- * scripted verdicts, with no API key and no network.
+ * scripted verdicts, with no model call.
  */
 export type Comparator = (
 	dim: Dimension,
@@ -170,7 +167,6 @@ export interface PairwiseVerdict {
 
 /** Issues one pairwise call. Returns the verdict by position; mapping is the caller's. */
 async function compareOnce(
-	client: Anthropic,
 	dim: Dimension,
 	grounding: string,
 	first: Candidate,
@@ -186,23 +182,15 @@ async function compareOnce(
 			"not merely when both are imperfect. Cite the concrete difference that decided it.",
 	].join("\n\n");
 
-	const res = await client.messages.create({
-		model: JUDGE_MODEL,
-		max_tokens: 4000,
-		thinking: { type: "adaptive" },
-		output_config: { effort: "high", format: { type: "json_schema", schema: PAIRWISE_SCHEMA } },
+	const answer = await askStructured({
+		prompt,
+		schema: PAIRWISE_SCHEMA,
 		system:
 			"You are comparing two candidate implementations against a known-good reference. " +
 			"Judge only the stated dimension. Be decisive and specific: prefer a clear verdict " +
 			"over a tie when any real difference exists.",
-		messages: [{ role: "user", content: prompt }],
 	});
-
-	for (const block of res.content) {
-		if (block.type !== "text") continue;
-		return JSON.parse(block.text) as PositionalVerdict;
-	}
-	throw new Error("judge returned no text block");
+	return answer as PositionalVerdict;
 }
 
 /**
@@ -241,12 +229,7 @@ export async function compareArms(opts: {
 	readonly control: Candidate;
 	readonly compare?: Comparator;
 }): Promise<PairwiseVerdict[]> {
-	const compare: Comparator =
-		opts.compare ??
-		(() => {
-			const client = new Anthropic();
-			return (dim, grounding, first, second) => compareOnce(client, dim, grounding, first, second);
-		})();
+	const compare: Comparator = opts.compare ?? compareOnce;
 	const grounding = renderGrounding(opts.contract, opts.reference, opts.projectFiles);
 
 	const out: PairwiseVerdict[] = [];
@@ -313,8 +296,6 @@ export async function scoreAbsolute(opts: {
 	readonly projectFiles: readonly string[];
 	readonly candidate: Candidate;
 }): Promise<DimensionScore[]> {
-	const client = new Anthropic();
-
 	// A missing file is a floor score — no judge call needed.
 	if (opts.candidate.content === null) {
 		return DIMENSIONS.map((d) => ({
@@ -335,29 +316,17 @@ export async function scoreAbsolute(opts: {
 				"Do not default to the middle of the scale — pick the anchor that actually fits.",
 		].join("\n\n");
 
-		const res = await client.messages.create({
-			model: JUDGE_MODEL,
-			max_tokens: 4000,
-			thinking: { type: "adaptive" },
-			output_config: { effort: "high", format: { type: "json_schema", schema: SCORE_SCHEMA } },
+		const parsed = (await askStructured({
+			prompt,
+			schema: SCORE_SCHEMA,
 			system:
 				"You are grading a candidate implementation against a known-good reference. " +
 				"Judge only the stated dimension. Be strict and specific; cite concrete differences.",
-			messages: [{ role: "user", content: prompt }],
-		});
-
-		let recorded = false;
-		for (const block of res.content) {
-			if (block.type !== "text") continue;
-			const parsed = JSON.parse(block.text) as { score: number; justification: string };
-			if (!Number.isInteger(parsed.score) || parsed.score < 1 || parsed.score > 5) {
-				throw new Error(`judge returned an out-of-range score: ${String(parsed.score)}`);
-			}
-			out.push({ dimension: dim.name, score: parsed.score, justification: parsed.justification });
-			recorded = true;
-			break;
+		})) as { score: number; justification: string };
+		if (!Number.isInteger(parsed.score) || parsed.score < 1 || parsed.score > 5) {
+			throw new Error(`judge returned an out-of-range score: ${String(parsed.score)}`);
 		}
-		if (!recorded) throw new Error("judge returned no text block");
+		out.push({ dimension: dim.name, score: parsed.score, justification: parsed.justification });
 	}
 	return out;
 }

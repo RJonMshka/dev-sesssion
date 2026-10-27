@@ -32,7 +32,6 @@
 		"eval:units": "tsx evals/units.ts"
 	},
 	"devDependencies": {
-		"@anthropic-ai/sdk": "0.120.0",
 		"@biomejs/biome": "2.4.9",
 		"@semantic-release/changelog": "6.0.3",
 		"@semantic-release/commit-analyzer": "13.0.1",
