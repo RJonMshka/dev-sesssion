@@ -13,6 +13,13 @@ trustworthy yes, no, or "can't tell" to one question:
 > On a real repository, does a cold agent shown the generated context pass a
 > task's held-out tests more often than the same agent shown nothing?
 
+**Revised 2026-10-26: the agent runs as `claude -p` on the owner's
+subscription, not on the Messages API.** dev-sesssion calls no model and needs
+no API key (LLD-offline.md, REQ-OFF-1..3), and the eval harness follows the
+same rule. What changes is in [Running on the
+subscription](#running-on-the-subscription) and REQ-EVAL-46..59. REQ-EVAL-33 is
+withdrawn. Everything else stands.
+
 ---
 
 ## Problem
@@ -81,6 +88,14 @@ one-sided sign test (0.5⁸ = 0.0039), and nowhere says so. Two-sided, it is
 0.0078. That kind of choice has to be fixed before the data exists. Nothing in
 `evals/` computes any of these numbers yet, so nothing tests them.
 
+**7. The agent and the judge need an API key.** `cold-agent.ts:19` and
+`judge.ts:27` call the Messages API through `@anthropic-ai/sdk`. The owner's
+rule is that nothing in this repo calls a model with its own key. The runs have
+to go through the owner's Claude Code login, which brings three new problems:
+the subject must be isolated from the owner's own configuration, the budget is
+usage windows rather than dollars, and a run can be cut off by a window
+mid-way.
+
 ---
 
 ## Requirements
@@ -140,8 +155,8 @@ prompt.
 **REQ-EVAL-32**: The input-token figure reported for a run shall be the sum of
 uncached, cache-write and cache-read input tokens across all its turns.
 
-**REQ-EVAL-33**: For each run, the harness shall report its cost in dollars,
-computed from its token usage and a price table stored in the harness.
+~~**REQ-EVAL-33**~~ withdrawn — a subscription run has no billed price, and
+the agent CLI reports a list-price figure itself. Replaced by REQ-EVAL-55.
 
 ### Calibration
 
@@ -194,6 +209,67 @@ tier shall refuse to run in measurement mode.
 **REQ-EVAL-45**: Where `--target` is passed, the agent tier shall not run the
 judge unless `--judge` is also passed.
 
+### Running on the subscription
+
+**REQ-EVAL-46**: The cold-agent runner shall run the agent as a `claude -p`
+subprocess, and shall pass it no API key.
+
+**REQ-EVAL-47**: The cold-agent runner shall build the agent's environment
+from an allowlist (`HOME`, `USER`, `PATH`, `LANG`, `TERM`), so that no
+`CLAUDE*` or `ANTHROPIC*` variable of the calling process reaches the agent.
+
+**REQ-EVAL-48**: If the agent's init event reports an API-key source other
+than `none`, a tool set other than the declared one, any MCP server, skill,
+plugin or slash command, an auto-memory path, or a model other than the
+declared one, then the cold-agent runner shall end the run, report the
+environment invalid, and count the run in neither arm.
+
+**REQ-EVAL-49**: The cold-agent runner shall deny the agent the denied paths
+(`cold-agent.ts:28`, plus the target's `deny`) through permission deny rules
+that apply to Read, Grep and Glob alike, identically in both arms.
+
+**REQ-EVAL-50**: When the agent's assistant turns exceed the turn cap, the
+cold-agent runner shall end the agent process and record the run as stopped at
+the turn cap.
+
+**REQ-EVAL-51**: Each run record shall store the five-hour and seven-day
+usage-window utilisation last reported before the run and the last reported
+during it.
+
+**REQ-EVAL-52**: If the last reported five-hour utilisation is at or above the
+pause threshold, or any window's status is not `allowed`, then the agent tier
+shall start no further run, and shall exit reporting the window's reset time.
+
+**REQ-EVAL-53**: If a run ends because a usage limit was reached, then the
+agent tier shall discard it, count it in neither arm, and leave its schedule
+entry to be run again.
+
+**REQ-EVAL-54**: When the agent tier is restarted with the same run id, it
+shall skip schedule entries that have a completed run record, and run the rest
+in the original order.
+
+**REQ-EVAL-55**: Each run record shall store the dollar figure the agent CLI
+reports for the run, labelled as a list-price equivalent.
+
+**REQ-EVAL-56**: If the installed `claude` CLI version or the effort level
+differs from the pre-registration, then the agent tier shall refuse to run in
+measurement mode.
+
+**REQ-EVAL-57**: While in pilot mode, the agent tier shall run the given tasks
+in both arms for the given repeats, in shuffled order, and report for each task
+and arm the gate pass rate and the mean usage-window utilisation per run. The
+analysis shall exclude pilot runs from the measurement, as it does calibration
+runs (REQ-EVAL-36).
+
+**REQ-EVAL-58**: While in smoke mode, the agent tier shall run one agent
+session on a canary workspace. It shall report pass only if the agent read the
+allowed canary, and no canary from a denied path, the workspace `CLAUDE.md` or
+a `CLAUDE.md` in a parent directory appears in the agent's tool results or
+reply.
+
+**REQ-EVAL-59**: The judge and the memorisation probe shall call the model
+through `claude -p` with no tools.
+
 ---
 
 ## Design
@@ -202,24 +278,29 @@ judge unless `--judge` is also passed.
 
 ```
 target file (gitignored) ──┐
-tasks file (gitignored) ───┼─► validate ──► oracle / null / sibling checks   free, no key
+tasks file (gitignored) ───┼─► validate ──► oracle / null / sibling checks   free, no model
 gates dir (gitignored) ────┘                     │ (REQ-EVAL-22..24)
                                                  ▼
-                         probe ──► memorisation check, 1 call per task         cents
+                         smoke ──► canary isolation probe, 1 session           tiny
                                                  ▼
-                     calibrate ──► control × 5 per task ──► admit / retire     paid
+                         pilot ──► 3 tasks × 3 × 2 arms, discarded             1–2 windows
                                                  ▼
-  pre-registration (committed) ─► measure ──► both arms × R, shuffled          paid
+                         probe ──► memorisation check, 1 call per task         tiny
+                                                 ▼
+                     calibrate ──► control × 5 per task ──► admit / retire     windows
+                                                 ▼
+  pre-registration (committed) ─► measure ──► both arms × R, shuffled          windows
                                                  ▼
                                analyse ──► stats over run records              free, unit-tested
 ```
 
-Four modes of one entry point, `evals/run-agent.ts`: `--mode
-check|calibrate|measure|analyse`. `check` and `analyse` need no API key and
-run in seconds. That is where every decision lives that could be got wrong
-without spending money. `analyse` reads run records from disk, so a
+Six modes of one entry point, `evals/run-agent.ts`: `--mode
+check|smoke|pilot|calibrate|measure|analyse`. `check` and `analyse` call no
+model and run in seconds. That is where every decision lives that could be got
+wrong without spending usage. `analyse` reads run records from disk, so a
 measurement can be re-analysed for free and the statistics never re-run an
-agent.
+agent. Every mode that calls a model does it through `claude -p` on the
+owner's login (REQ-EVAL-46).
 
 ### Specifying tasks on a target outside the repo
 
@@ -377,21 +458,19 @@ bootstrap arm ever see different prompts, the generator is non-deterministic.
 That would add variance to every result, and the record makes it visible
 (RIGOUR §6, output determinism) at no cost.
 
-### Tokens and dollars (REQ-EVAL-32, -33)
+### Tokens and dollars (REQ-EVAL-32, -55)
 
 `usage.input` sums `input_tokens + cache_creation_input_tokens +
-cache_read_input_tokens`. That is the context the agent consumed, whatever
-was billed for it. Cost is computed separately from a `PRICES` table in
-`evals/harness/prices.ts`, keyed by model and dated. The `claude-opus-5` rates
-used below are $5 input, $25 output, $6.25 cache write and $0.50 cache read
-per MTok. The table is copied by hand and dated because the evals tree has no
-other price source. A stale table would misstate dollars, but it can't touch
-the primary endpoint.
+cache_read_input_tokens` from the `result` event of `claude -p`'s stream. That
+is the context the agent consumed, whatever was cached. Claude Code caches
+prompts on its own, so REQ-EVAL-32 is what keeps the token metric honest:
+`input_tokens` alone was 6 in a five-turn probe whose real context was 23,597.
 
-Automatic prompt caching (`cache_control: { type: "ephemeral" }` on each
-`messages.create` at `cold-agent.ts:171`) roughly halves the cost of a run
-(see *Cost*). Caching doesn't change what the model sees, so it is not a
-change to the subject. REQ-EVAL-32 is what makes switching it on safe.
+The dollar figure is the `result` event's `total_cost_usd`, which the CLI
+computes at list price (`costBasis: "list"`) even on a subscription. It is
+stored as a list-price equivalent (REQ-EVAL-55). It is what the run would
+have cost on a key, useful for comparing runs, and never an amount anyone
+paid. The planned `prices.ts` table isn't needed.
 
 ### Calibration (RIGOUR step 4)
 
@@ -416,7 +495,8 @@ DevNexus has a GitHub remote. Before calibrating a task, one no-tool call
 asks the model to write the removed file given only its path and the task
 line. Similarity to the ground truth is a normalised token-level LCS ratio, a
 pure function in `evals/stats/similarity.ts`. Above the threshold (default
-**0.6**) the task is burned and retired. One call per task, cents in total.
+**0.6**) the task is burned and retired. One tool-less `claude -p` call per
+task (REQ-EVAL-59).
 
 ### Measurement and the statistics (RIGOUR step 5)
 
@@ -499,7 +579,10 @@ export interface PreRegistration {
   readonly tasksSha256: string;         // hash of <id>.tasks.local.json — fixes the task set without revealing it
   readonly targetSha: string;           // the pinned commit
   readonly model: string;               // "claude-opus-5"
-  readonly cliVersion: string;          // or "local@<git sha>"
+  readonly effort: string;              // "high" (REQ-EVAL-56)
+  readonly claudeVersion: string;       // `claude --version`, e.g. "2.1.311" (REQ-EVAL-56)
+  readonly maxTurns: number;            // 24
+  readonly cliVersion: string;          // dev-sesssion; or "local@<git sha>"
   readonly repeats: number;             // R
   readonly seed: number;
   readonly calibrationBand: readonly [number, number]; // [1, 4] of 5
@@ -556,6 +639,124 @@ separate "a correct file list" from "any file list". That separation is the
 `shuffled` is the first follow-up, and until then the report says the effect
 is of the generated context as a whole.
 
+### Running on the subscription
+
+The agent is Claude Code itself, run headless in the workspace:
+
+```
+env -i HOME USER PATH LANG=en_US.UTF-8 TERM=dumb        REQ-EVAL-47
+claude -p <opening message>
+  --model claude-opus-5 --effort high
+  --output-format stream-json --verbose                   the trace
+  --setting-sources ""                                    no user/project/local settings, no CLAUDE.md
+  --settings <generated JSON>                             auto-memory off, built-in plugins off,
+                                                          permissions.deny (REQ-EVAL-49)
+  --strict-mcp-config --disable-slash-commands            no MCP servers, skills, commands
+  --tools Read,Write,Edit,Glob,Grep                       no Bash, no web, no subagents
+  --permission-mode dontAsk                               anything not allowed is refused, not asked
+  --no-session-persistence                                nothing written to ~/.claude/projects
+```
+
+**Each line was checked by a probe on 2026-10-26** (CLI 2.1.311, four
+sessions, about $0.30 list-price in total). The probe workspace had a canary
+in a parent-directory `CLAUDE.md`, a canary in the workspace `CLAUDE.md`, one
+in `.session/`, and one in a file outside the workspace:
+
+| Check | Result |
+|---|---|
+| Login | Works on the subscription. Init reports `apiKeySource: "none"`; `claude-opus-5` is available |
+| `--bare` | Not usable. It accepts only `ANTHROPIC_API_KEY` |
+| A throwaway `CLAUDE_CONFIG_DIR` | Not usable. The CLI reports "Not logged in" |
+| Parent and workspace `CLAUDE.md` | Not loaded with `--setting-sources ""` |
+| MCP, skills, slash commands | None, with the two flags above |
+| Auto-memory | **On by default** even with `--setting-sources ""`. The agent spent a turn reading a memory directory under `~/.claude/projects/`. Off with `autoMemoryEnabled: false` in `--settings` |
+| Built-in plugins | Three load by default (one reads `AGENTS.md`). Off through `enabledPlugins` in `--settings` |
+| Read outside the workspace | Refused under `dontAsk` |
+| `permissions.deny` `Read(./.session/**)`, `Read(./CLAUDE.md)` | Refused for Read. Grep never matched the denied canaries, and Glob never listed them |
+| Turn cap | The CLI has no `--max-turns`. The harness counts assistant messages and ends the process (REQ-EVAL-50) |
+
+So isolation is a set of flags, not a separate account. Because the flags
+could silently stop working in a later CLI version, every run checks its init
+event (REQ-EVAL-48), and `--mode smoke` re-runs the canary probe
+(REQ-EVAL-58). Smoke is one cheap session, to be run whenever the CLI
+version changes and before any pilot or measurement.
+
+**What stays in the subject's context.** Claude Code's default system prompt,
+which includes the working directory, the date and the account's email
+address. Both arms get the same one, so it isn't a confound. The subject is
+therefore *Claude Code with file tools*, not the bare model with three custom
+tools that `EVAL_REPORT.md` measured. That is closer to how dev-sesssion is
+used, and it breaks comparability with the published fixture numbers, which
+this design already gave up by moving to a real target.
+
+**Why no Bash.** With a shell the agent could `cat .session/NEXT_PROMPT.md`
+and the deny rules would mean nothing, and control would see the context too.
+It also couldn't run the gate, which is held out (REQ-EVAL-21). Both arms lose
+the same thing.
+
+**The opening message** is unchanged: `Task: …` for control, and for bootstrap
+the generated `NEXT_PROMPT.md` followed by the same task line
+(`cold-agent.ts:68-80`). It is passed as the `-p` argument, not through a file
+the agent could read.
+
+**The trace** (REQ-EVAL-28) comes from the stream. Each `assistant` message is
+one turn. Each `tool_use` block gives the tool and its path argument, and is
+paired by `tool_use_id` with the `tool_result` block's `is_error`, so a denied
+read is recorded with `ok: false`. A `permission_denied` system event marks
+the refusals. Paths arrive absolute, and are made workspace-relative; a path
+outside the workspace is kept as written and flagged.
+
+**Usage windows.** The stream carries `rate_limit_event`s with the five-hour
+and seven-day utilisation and their reset times. The organisation has overage
+disabled, so a run past a limit is refused, not billed. The harness:
+
+- records utilisation before and during each run (REQ-EVAL-51). The pilot uses
+  this to measure what a run costs in window terms;
+- pauses at a threshold (default **0.7** of the five-hour window), leaving the
+  rest for the owner's own work, and prints when the window resets
+  (REQ-EVAL-52);
+- discards a run cut off by a limit and runs it again later (REQ-EVAL-53).
+  Counting it as a failure would charge the arm for the owner's schedule;
+- writes each run record when the run completes, and resumes from the records
+  on restart (REQ-EVAL-54). A full run spans several windows and several days.
+
+`--concurrency` stays at 1. Parallel sessions on one account draw from the same
+window, so they wouldn't finish sooner, and they would make the
+utilisation-per-run figure unreadable.
+
+**The judge and the memorisation probe** (REQ-EVAL-59) become `claude -p
+--tools "" --output-format json` with the same isolation flags. The judge is
+still off for a target run (REQ-EVAL-45). Once both callers have moved,
+`@anthropic-ai/sdk` leaves `package.json`.
+
+### The pilot (REQ-EVAL-57)
+
+Before calibrating eight tasks and measuring six, a pilot spends one or two
+windows to answer what the plan can't know in advance:
+
+`--mode pilot`: **3 candidate tasks × 3 repeats × 2 arms = 18 sessions**,
+shuffled, after `--mode check` and `--mode smoke` pass.
+
+It reports per task and arm the pass rate, the turns, the tokens, and the
+window utilisation per run. Pilot runs are discarded like calibration runs.
+
+**What the pilot decides, and what it can't.** With 9 runs per arm, only a
+difference of about 45 points or more would stand out. Stopping because the
+pilot "shows no difference" would be stopping on noise, so the pilot isn't
+read for an effect. It answers three questions, and the full run goes ahead if
+all three come out yes:
+
+1. **Does the harness run clean?** No invalid environments, no tampering, and
+   no run lost to anything but a usage limit.
+2. **Are the tasks off the ceiling and the floor?** Control passes some but
+   not all runs on at least two of the three tasks. If every task sits at the
+   ceiling, the tasks need rewriting first (a harder gate or a less specified
+   task line), not more runs.
+3. **Does the full run fit?** Window utilisation per run × the ~100 runs of
+   calibration plus measurement, against the pause threshold, gives the number
+   of windows. If that is more than a couple of weeks of windows, reduce the
+   candidate tasks or the repeats in the pre-registration before starting.
+
 ### The judge stays off
 
 The pairwise judge has never been checked against human labels (RIGOUR §4,
@@ -567,6 +768,19 @@ orderings plus two absolute scores per task (`run-agent.ts:202-210`). It also
 keeps an uncalibrated number out of a report about a real repository.
 
 ### Cost
+
+**On the subscription, cost is usage windows, not dollars.** The dollar
+tables below are kept as list-price equivalents, the figure each run record
+stores (REQ-EVAL-55). They size the work; nobody pays them. How many runs fit
+in a five-hour window isn't published and can't be derived from list price, so
+the pilot measures it (REQ-EVAL-51, -57). The probe gives one coarse point: a
+five-turn session at $0.09 list-price moved the five-hour utilisation to
+0.01, the granularity it is reported at. At ~$0.75–1.90 list-price per real
+run, plan on single-digit runs per window until the pilot says otherwise. Under
+that assumption, the ~100-run full schedule is on the order of 10–20 windows,
+spread over several days of the owner's usage. Every run on this plan also
+draws on the windows the owner codes in, which is why the pause threshold
+exists.
 
 Measured per run on the fixture (`report/agent-2.2.1-run3-pairwise.json`):
 6–10 turns, 19k–63k input tokens, 1.7k–9k output tokens. DevNexus is larger.
@@ -589,7 +803,10 @@ real run's records:
 | **Full run** | **100** | **~$190** (range $100–$500) | **~$75** (range $40–$250) | **~15–17 h**; ~4–5 h at `--concurrency 4` |
 
 Time assumes about 30–40 s per high-effort turn, plus about 30 s of gate per
-run. Concurrency is bounded by the account's rate limits, not by the harness.
+run. The "Cached" column is the one that applies: Claude Code caches on its
+own. Concurrency stays at 1 on a subscription (see *Running on the
+subscription*), so the wall-clock column is the sequential one, spread across
+windows.
 
 **The knobs, roughly in order of effect on cost:**
 
@@ -597,8 +814,8 @@ run. Concurrency is bounded by the account's rate limits, not by the harness.
   interval width (√R).
 - **Candidate tasks.** Linear in calibration cost. Write about 1.5× the tasks
   you want admitted. Expect about half to land in band.
-- **Prompt caching.** About −60% with no change to the subject (REQ-EVAL-32
-  keeps the token metric honest).
+- **Prompt caching.** About −60%. Claude Code does it on its own, so it is no
+  longer a knob (REQ-EVAL-32 keeps the token metric honest).
 - **Model.** `claude-opus-5` is the subject today (`cold-agent.ts:22`) and was
   for every published number. `claude-opus-5-5` is $4/$20 (−20%), but it is a
   different subject, and its effort default differs, so `effort` must stay
@@ -704,7 +921,7 @@ It is the measurement.
 | REQ-EVAL-30 | unit | Prompt captured from a real `init` on `simple-node-app`, plus `expected`. A read outside both is reported, one inside either is not |
 | REQ-EVAL-31 | unit | `doNotReadPatterns` on prompt text *captured from the claude formatter's real output*, not typed by hand. A refused read matching a pattern counts |
 | REQ-EVAL-32 | unit | A usage of `{input 100, cache_creation 50, cache_read 850}` sums to 1,000 |
-| REQ-EVAL-33 | unit | Known usage × the `PRICES` row equals the hand-computed dollar figure. An unknown model throws |
+| ~~REQ-EVAL-33~~ | — | Withdrawn |
 | REQ-EVAL-34 | unit | Control results `[5/5, 0/5, 2/5, 4/5]` under band [1, 4] → retired, retired, admitted, admitted |
 | REQ-EVAL-35 | unit | LCS similarity: identical → 1, disjoint → 0, a known pair → the hand-computed ratio. Above threshold → retired |
 | REQ-EVAL-36 | unit | `analyse` given calibration and measurement records uses measurement only (record `phase` field) |
@@ -717,6 +934,20 @@ It is the measurement.
 | REQ-EVAL-43 | unit | Intervals `[0.05, 0.4]` → better, `[-0.4, -0.05]` → worse, `[-0.1, 0.1]` with sesoi 0.15 → no-meaningful-effect, `[-0.1, 0.4]` → inconclusive. Boundary values follow the strict inequalities in the table |
 | REQ-EVAL-44 | unit | A pre-registration whose `tasksSha256` or `repeats` differs from the run → refusal naming the field |
 | REQ-EVAL-45 | unit | With `--target` and no `--judge` the judge stub is never called |
+| REQ-EVAL-46 | unit | The spawn seam receives `claude` with `-p` and the flag set above, and an env with no `ANTHROPIC_*` key even when the parent has one |
+| REQ-EVAL-47 | unit | Parent env with `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` and `ANTHROPIC_API_KEY` → child env has none of them, and has `HOME` and `PATH` |
+| REQ-EVAL-48 | unit | Init events *captured from the 2026-10-26 probes* (saved as fixtures, account details stripped): the clean one passes; the one with `memory_paths` set and three plugins is refused, naming both; `apiKeySource: "ANTHROPIC_API_KEY"` is refused |
+| REQ-EVAL-49 | unit + smoke | The generated `--settings` JSON denies `Read(./<p>/**)` for each directory prefix and `Read(./<f>)` for each file; target `deny` entries are added. Behaviour is checked by REQ-EVAL-58, not mocked |
+| REQ-EVAL-50 | unit | A scripted stream of 25 assistant messages against a cap of 24 → the stub process is killed and the run reads `max_turns` |
+| REQ-EVAL-51 | unit | A stream with two `rate_limit_event`s → the record holds the last one's five-hour and seven-day utilisation |
+| REQ-EVAL-52 | unit | Last utilisation 0.71 with threshold 0.7 → no run starts; the exit message names the reset time. 0.69 → the run starts. Status `rejected` at 0.1 → no run starts |
+| REQ-EVAL-53 | unit | A run whose result reports a usage-limit error is absent from both arms' counts, and its schedule entry is still pending |
+| REQ-EVAL-54 | unit | Schedule of 6 with records for entries 1, 2 and 4 → a restart runs 3, 5, 6 in that order |
+| REQ-EVAL-55 | unit | A captured `result` event's `total_cost_usd` lands in the record as `listPriceUsd` |
+| REQ-EVAL-56 | unit | A pre-registration with `claudeVersion` "2.1.311" against an installed "2.1.312" → refusal naming the field; the same for `effort` |
+| REQ-EVAL-57 | unit | A pilot schedule of 3 × 3 × 2 has 18 entries; `analyse` given pilot and measurement records uses measurement only |
+| REQ-EVAL-58 | smoke (paid, tiny, manual) | `--mode smoke` passes on the current CLI. Then, as a watch-it-fail check, drop `autoMemoryEnabled: false` and the run must be refused by REQ-EVAL-48 |
+| REQ-EVAL-59 | unit | The judge and probe callers pass `--tools ""` through the same spawn seam, and parse the `json` result |
 | — | eval (paid, manual) | `--mode calibrate`, then a committed pre-registration, then `--mode measure --tag <run-id>`. Results go into `EVAL_REPORT.md` as aggregate numbers only, without target file names |
 
 **Watch it fail first.** These are the ones that matter most:

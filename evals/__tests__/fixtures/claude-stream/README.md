@@ -1,0 +1,11 @@
+Real `claude -p --output-format stream-json --verbose` streams from the
+2026-10-26 isolation probes (CLI 2.1.311, claude-opus-5), recorded for
+LLD-agent-tier.md REQ-EVAL-48/51/55. Paths are rewritten (`/ws`, `/home/owner`)
+and thinking blocks dropped; nothing else is edited. Do not hand-edit — tests
+assert against these as captured output.
+
+- `probe-memory-on-plugins-on.jsonl` — before `--settings`: init has an
+  auto-memory path and three built-in plugins (must be refused).
+- `probe-isolated.jsonl` — the final flag set (must pass).
+- `probe-deny-rules.jsonl` — final flags plus deny rules: denied Reads,
+  Grep and Glob that never surface the denied canaries.
