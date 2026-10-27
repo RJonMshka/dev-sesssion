@@ -270,6 +270,16 @@ reply.
 **REQ-EVAL-59**: The judge and the memorisation probe shall call the model
 through `claude -p` with no tools.
 
+### The task run (added 2026-10-26, building the pilot)
+
+**REQ-EVAL-60**: Where a target has an `<id>.local/overlay/` directory, the
+harness shall copy its files into each task workspace after extracting the
+pinned commit and before removing the task's files.
+
+**REQ-EVAL-61**: When a run ends other than by a usage limit or an invalid
+environment, the agent tier shall append its run record to the run id's record
+file before it starts the next run.
+
 ---
 
 ## Design
@@ -312,6 +322,15 @@ none committed:
 | `evals/targets/<id>.local.json` | The existing target file (REQ-EVAL-13), plus `sha`, `deps`, `deny` | No, already ignored (`.gitignore:42`) |
 | `evals/targets/<id>.tasks.local.json` | The task list | No, same glob |
 | `evals/targets/<id>.local/gates/<task>/…` | Held-out test files written for each task | No, **new `.gitignore` line** |
+| `evals/targets/<id>.local/overlay/…` | Files the pinned tree lacks but the project has on disk, copied into every workspace (REQ-EVAL-60) | No, same line |
+
+**Why an overlay.** DevNexus gitignores its own plan (`docs/PLAN.md`,
+DevNexus `.gitignore:153`), so a `git archive` workspace has no plan and `init`
+has nothing to split. The developer's real checkout does have it, so a
+workspace without it isn't the setting dev-sesssion runs in. The overlay holds
+a frozen copy, so the plan can't drift between runs the way the working tree
+does. Both arms get it, and the agent may read it in both: in a real checkout
+the plan is a readable file.
 
 The target file gains optional fields. `parseTargetFile` keeps rejecting
 anything malformed, and the additions are optional, so today's
@@ -434,7 +453,9 @@ target's own `packageManager` version runs.
 These three are also the harness's own end-to-end test. `--mode check`
 exercises workspace, deps, init, withholding, planting and the gate on a real
 target with a scripted "agent" that either restores the ground truth or does
-nothing. No key, about a minute.
+nothing. No key, about a minute. It also runs `init --chunk` in the null
+workspace and reports `init: …` when no prompt comes out, which is how the
+missing DevNexus plan (REQ-EVAL-60) would have shown up before any session.
 
 ### The trace (REQ-EVAL-28..31)
 
@@ -755,6 +776,41 @@ utilisation-per-run figure unreadable.
 still off for a target run (REQ-EVAL-45). Once both callers have moved,
 `@anthropic-ai/sdk` leaves `package.json`.
 
+### One task run, and the loop around it (REQ-EVAL-37, -52..54, -60, -61)
+
+`runTaskArm` (`evals/harness/task-run.ts`) is one schedule entry:
+
+1. `prepareTaskWorkspace`: pinned tree, overlay copied in, `removeFiles`
+   deleted, gate withheld, deps linked.
+2. `init --yes --adapter claude --chunk <task.chunk>` in both arms. A non-zero
+   exit or a missing `NEXT_PROMPT.md` throws: that is a harness fault, not a
+   result.
+3. The agent, through an injected runner (`runColdAgent` with `target.deny` in
+   real runs, a scripted writer in tests). Bootstrap is shown the prompt.
+4. `plantGates`, which records tampering, then `runTaskGate`.
+
+The record (`evals/harness/run-records.ts`) holds the phase, task, arm,
+repeat, schedule index, turns, usage, input tokens, files read and written,
+the prompt's SHA-256, the window before and during, `listPriceUsd`,
+`stoppedBecause`, tampering and the gate's pass. Records are JSON lines in
+`evals/report/local/runs/<run-id>.jsonl`, appended as each run finishes
+(REQ-EVAL-61). A `<run-id>.meta.json` beside them fixes the seed, repeats and
+task ids. A restart whose schedule inputs differ is refused, so a resumed run
+can't silently become a different experiment.
+
+The schedule (`evals/harness/schedule.ts`) is every (task, arm, repeat),
+shuffled by Fisher–Yates from `mulberry32(seed)` (REQ-EVAL-37). An entry's
+key is `task/arm/repeat`. On restart the loop skips keys that have a record
+and runs the rest in schedule order (REQ-EVAL-54).
+
+Before each run, the loop checks the last window report: the previous run's,
+or the last record's on a restart, unless its reset time has passed. At or
+over the threshold, or with a window not `allowed`, it starts nothing and
+exits naming the reset time (REQ-EVAL-52). A run that ends `usage_limit` gets
+no record and stays pending (REQ-EVAL-53), and the loop then pauses. A run
+that ends `invalid_env` gets no record either, and the loop stops: the next
+run would be just as invalid.
+
 ### The pilot (REQ-EVAL-57)
 
 Before calibrating eight tasks and measuring six, a pilot spends one or two
@@ -974,6 +1030,8 @@ It is the measurement.
 | REQ-EVAL-57 | unit | A pilot schedule of 3 × 3 × 2 has 18 entries; `analyse` given pilot and measurement records uses measurement only |
 | REQ-EVAL-58 | smoke (paid, tiny, manual) | `--mode smoke` passes on the current CLI. Then, as a watch-it-fail check, drop `autoMemoryEnabled: false` and the run must be refused by REQ-EVAL-48 |
 | REQ-EVAL-59 | unit | The judge and probe callers pass `--tools ""` through the same spawn seam, and parse the `json` result |
+| REQ-EVAL-60 | unit | A temp repo whose overlay holds `docs/PLAN.md`, absent from the commit: the workspace has it, with the overlay's content. An overlay file a task removes is gone from the workspace and is in the ground truth |
+| REQ-EVAL-61 | unit | A scripted 3-entry loop: after each run the record file has one more line; a `usage_limit` run and an `invalid_env` run add none |
 | — | eval (paid, manual) | `--mode calibrate`, then a committed pre-registration, then `--mode measure --tag <run-id>`. Results go into `EVAL_REPORT.md` as aggregate numbers only, without target file names |
 
 **Watch it fail first.** These are the ones that matter most:

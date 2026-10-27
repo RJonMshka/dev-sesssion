@@ -164,6 +164,21 @@ describe("prepareTaskWorkspace (REQ-EVAL-19, 20, 21)", () => {
 		}
 	});
 
+	it("extracts reliably under load, whichever of git and tar exits first (REQ-EVAL-20)", async () => {
+		// archiveTree once rejected whenever tar closed before git: 51–299 of 300
+		// concurrent extractions failed, and one did in the full suite.
+		const { archiveTree } = await import("../harness/target-workspace.js");
+		const results = await Promise.allSettled(
+			Array.from({ length: 60 }, async () => {
+				const d = fs.mkdtempSync(path.join(root, "x-"));
+				await archiveTree(src, sha, d);
+				return fs.readFileSync(path.join(d, "src/other.mjs"), "utf8");
+			}),
+		);
+		const failed = results.filter((r) => r.status === "rejected");
+		expect(failed).toEqual([]);
+	});
+
 	it("refuses a target with no pinned commit (REQ-EVAL-20)", async () => {
 		const { sha: _drop, ...unpinned } = target();
 		await expect(
@@ -242,6 +257,20 @@ describe("checkTask (REQ-EVAL-19, 22, 23, 24)", () => {
 			gatesDir: null,
 		});
 		expect(r.reasons).toContain("sibling src/add.js.map");
+	});
+
+	it("reports invalid: init when the CLI can't generate a prompt in the workspace (REQ-EVAL-19)", async () => {
+		const seen: string[] = [];
+		const r = await checkTask(target(), TASK, {
+			gatesDir: null,
+			init: async (dir) => {
+				seen.push(fs.existsSync(path.join(dir, "src/add.mjs")) ? "has file" : "removed");
+				throw new Error("init failed: No plan chunks were created");
+			},
+		});
+		expect(seen).toEqual(["removed"]);
+		expect(r.valid).toBe(false);
+		expect(r.reasons).toContain("init: init failed: No plan chunks were created");
 	});
 
 	it("leaves the source repository untouched (REQ-EVAL-19)", async () => {

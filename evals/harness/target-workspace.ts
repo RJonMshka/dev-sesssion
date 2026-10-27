@@ -56,15 +56,19 @@ export function archiveTree(sourceDir: string, sha: string, dest: string): Promi
 			err += d.toString("utf8");
 		});
 		git.stdout.pipe(tar.stdin);
-		let gitCode: number | null = null;
-		git.on("close", (code) => {
-			gitCode = code;
-		});
-		tar.on("close", (code) => {
-			if (gitCode === 0 && code === 0) resolve();
+		// Either process can close first; settle only once both have.
+		const closed = (p: typeof git | typeof tar): Promise<number | null> =>
+			new Promise((done) => p.on("close", (code) => done(code)));
+		void Promise.all([closed(git), closed(tar)]).then(([gitCode, tarCode]) => {
+			if (gitCode === 0 && tarCode === 0) resolve();
 			else reject(new Error(`git archive ${sha} failed: ${err.trim() || "no output"}`));
 		});
 	});
+}
+
+/** True when the path is an existing directory. */
+async function isDir(p: string): Promise<boolean> {
+	return (await fs.stat(p).catch(() => null))?.isDirectory() === true;
 }
 
 /** Reads a file, or null when it is absent. */
@@ -125,7 +129,8 @@ async function linkTargetDeps(
  * @param target - The target; must carry `sha`.
  * @param task - The task.
  * @param opts - Whether to remove the task's files (false for the oracle run),
- *   where hand-written gates live, and the installed deps cache.
+ *   where hand-written gates live, the overlay of files the pin lacks
+ *   (REQ-EVAL-60), and the installed deps cache.
  * @returns The workspace, with the gate withheld.
  * @throws {Error} If the target is not pinned, or a task file is missing.
  */
@@ -135,6 +140,7 @@ export async function prepareTaskWorkspace(
 	opts: {
 		readonly remove: boolean;
 		readonly gatesDir: string | null;
+		readonly overlayDir?: string | null;
 		readonly depsDir?: string | null;
 	},
 ): Promise<TaskWorkspace> {
@@ -146,6 +152,9 @@ export async function prepareTaskWorkspace(
 	const cleanup = (): Promise<void> => fs.rm(dir, { recursive: true, force: true });
 	try {
 		await archiveTree(target.sourceDir, target.sha, dir);
+		if (opts.overlayDir != null && (await isDir(opts.overlayDir))) {
+			await fs.cp(opts.overlayDir, dir, { recursive: true, force: true });
+		}
 		const groundTruth = new Map<string, string>();
 		for (const rel of task.removeFiles) {
 			const body = await readOrNull(path.join(dir, rel));
@@ -242,18 +251,26 @@ function tail(out: string): string {
 }
 
 /**
- * Runs the oracle, null and sibling checks for a task (REQ-EVAL-22..24).
- * No agent runs; nothing is written to the source.
+ * Runs the oracle, null and sibling checks for a task (REQ-EVAL-22..24), and,
+ * given `init`, generates the prompt in the null workspace. No agent runs;
+ * nothing is written to the source.
  *
  * @param target - The pinned target.
  * @param task - The task.
- * @param opts - Hand-written gates dir and the installed deps cache.
- * @returns Valid only when the gate passes on the pin, fails without the files, and nothing leaks.
+ * @param opts - Hand-written gates dir, overlay, the installed deps cache, and the init step.
+ * @returns Valid only when the gate passes on the pin, fails without the files,
+ *   nothing leaks, and init writes a prompt.
  */
 export async function checkTask(
 	target: EvalTarget,
 	task: AgentTask,
-	opts: { readonly gatesDir: string | null; readonly depsDir?: string | null },
+	opts: {
+		readonly gatesDir: string | null;
+		readonly overlayDir?: string | null;
+		readonly depsDir?: string | null;
+		/** Generates the prompt in the null workspace; throws when it can't. */
+		readonly init?: (dir: string) => Promise<unknown>;
+	},
 ): Promise<TaskCheck> {
 	const reasons: string[] = [];
 	const oracle = await prepareTaskWorkspace(target, task, { ...opts, remove: false });
@@ -267,6 +284,12 @@ export async function checkTask(
 	const nul = await prepareTaskWorkspace(target, task, { ...opts, remove: true });
 	try {
 		for (const leak of siblingLeaks(nul.dir, task.removeFiles)) reasons.push(`sibling ${leak}`);
+		// A plan init can't find or split would fail every run; catch it before any session.
+		if (opts.init !== undefined) {
+			await opts.init(nul.dir).catch((err: unknown) => {
+				reasons.push(`init: ${err instanceof Error ? err.message : String(err)}`);
+			});
+		}
 		await plantGates(nul.dir, nul.gates);
 		const r = await runTaskGate(nul.dir, task.gate);
 		if (r.passed) reasons.push("null: gate passes with the task's files removed");

@@ -28,8 +28,21 @@ import {
 /** Hard ceiling on agent turns, so a confused run cannot spend unbounded usage. */
 export const MAX_TURNS = 24;
 
-/** Workspace-relative paths the agent may never read, in either arm. */
-const DENIED = [".session", ".git", "CLAUDE.md", ".cursorrules", ".windsurfrules", "AGENTS.md"];
+/**
+ * Workspace-relative paths the agent may never read, in either arm: the
+ * session, every adapter's output, and the plan skill `init --adapter claude`
+ * writes. Each is generated context, so control reading one would collapse
+ * the arms.
+ */
+export const AGENT_DENIED: readonly string[] = [
+	".session",
+	".git",
+	"CLAUDE.md",
+	".cursorrules",
+	".windsurfrules",
+	"AGENTS.md",
+	".claude/skills/dev-sesssion",
+];
 
 /** Outcome of one cold-agent run. */
 export interface ColdAgentRun {
@@ -66,7 +79,7 @@ export async function listFiles(workspaceDir: string): Promise<string[]> {
 		for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
 			const abs = path.join(dir, entry.name);
 			const rel = path.relative(workspaceDir, abs).split(path.sep).join("/");
-			if (DENIED.some((d) => rel === d || rel.startsWith(`${d}/`))) continue;
+			if (AGENT_DENIED.some((d) => rel === d || rel.startsWith(`${d}/`))) continue;
 			if (entry.name === "node_modules" || entry.name === "dist") continue;
 			if (entry.isDirectory()) await walk(abs);
 			else if (entry.isFile()) out.push(rel);
@@ -136,7 +149,7 @@ export function runColdAgentTrace(opts: ColdAgentOptions): Promise<ClaudeRun> {
 	const args = agentArgs({
 		prompt: openingMessage(opts.task, opts.bootstrap),
 		tools: AGENT_TOOLS,
-		deny: [...DENIED, ...(opts.deny ?? [])],
+		deny: [...AGENT_DENIED, ...(opts.deny ?? [])],
 		appendSystemPrompt: TASK_FRAMING,
 	});
 	return runClaude({

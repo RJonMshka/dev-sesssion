@@ -109,6 +109,12 @@ outside the root reaches `Load full:`, and a secret in a doc comment is
 copied into `ai-index.yaml` without warning. Both fixed the same day
 (REQ-PROV-13..15). Released as 3.0.0 on 2026-10-26. Step 9 is next: its LLD
 now runs the agent through `claude -p` on the owner's login (REQ-EVAL-46..59).
+Step 9 so far, on `feat/agent-tier-subscription`: the runner and judge on
+`claude -p`, `--mode smoke` (passes), target tasks with withheld gates and
+`--mode check` (3/3 DevNexus tasks valid, `init` included), and `--mode pilot`
+with seeded schedule, run records, pause on the usage window and resume
+(REQ-EVAL-25..27, 37, 52..54, 57, 60, 61). DevNexus gitignores its plan, so
+workspaces get it from an overlay (REQ-EVAL-60). The pilot has not run.
 
 ---
 

@@ -187,6 +187,14 @@ export interface Usage {
 	readonly output: number;
 }
 
+/** One usage window as the CLI reports it. */
+export interface WindowState {
+	readonly utilization: number | null;
+	readonly status: string;
+	/** Unix seconds. */
+	readonly resetsAt: number | null;
+}
+
 /** The last usage-window report (REQ-EVAL-51). */
 export interface WindowReport {
 	readonly fiveHour: number | null;
@@ -194,6 +202,8 @@ export interface WindowReport {
 	readonly status: string;
 	/** Unix seconds. */
 	readonly resetsAt: number | null;
+	/** Every window the event listed, by name (`five_hour`, `seven_day`, …). */
+	readonly windows: Readonly<Record<string, WindowState>>;
 }
 
 /** The `result` event's fields the harness keeps. */
@@ -313,11 +323,21 @@ export class StreamTrace {
 		};
 		const status = String(info.status ?? "unknown");
 		const resets = info.resetsAt;
+		const states: Record<string, WindowState> = {};
+		for (const [name, raw] of Object.entries(windows)) {
+			const w = asRecord(raw);
+			states[name] = {
+				utilization: typeof w.utilization === "number" ? w.utilization : null,
+				status: String(w.status ?? "unknown"),
+				resetsAt: typeof w.resetsAt === "number" ? w.resetsAt : null,
+			};
+		}
 		this.#window = {
 			fiveHour: util("five_hour"),
 			sevenDay: util("seven_day"),
 			status,
 			resetsAt: typeof resets === "number" ? resets : null,
+			windows: states,
 		};
 		if (status === "rejected") this.#limited = true;
 	}

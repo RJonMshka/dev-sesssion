@@ -13,10 +13,15 @@
  * Every model call is a `claude -p` session on the owner's Claude Code login;
  * nothing here takes an API key (LLD-agent-tier.md, REQ-EVAL-46).
  *
- * Usage: `pnpm eval:agent [--version 2.2.1] [--only <ablation-id>] [--tag <label>]`
+ * Usage: `pnpm eval:agent [--version x.y.z | --local] [--only <ablation-id>] [--tag <label>]`
  *        `pnpm eval:agent --mode smoke` — re-checks isolation on this CLI version (REQ-EVAL-58)
- *        `pnpm eval:agent --mode check --target <file>` — oracle, null and sibling checks
- *          for every task in `<id>.tasks.local.json`; no model call (REQ-EVAL-22..24)
+ *        `pnpm eval:agent --mode check --target <file> [--local]` — oracle, null, sibling
+ *          and init checks for every task in `<id>.tasks.local.json`; no model call (REQ-EVAL-22..24)
+ *        `pnpm eval:agent --mode pilot --target <file> [--local] [--repeats 3] [--seed 1]
+ *          [--pause-at 0.7] [--run-id <id>] [--only <task>]` — every task × repeats × both arms,
+ *          shuffled; pauses on the usage window and resumes from its records (REQ-EVAL-52..57)
+ *
+ * The version defaults to `packages/cli/package.json`'s (REQ-EVAL-25).
  *
  * `--tag` keeps repeat runs of the same version in separate reports. Repeating
  * an identical configuration is the only way to estimate run-to-run variance,
@@ -25,9 +30,11 @@
  * @module
  */
 
+import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
 	type Arm,
 	type Candidate,
@@ -35,19 +42,31 @@ import {
 	type DimensionScore,
 	scoreAbsolute,
 } from "./checks/judge.js";
+import { type ArmSummary, summarisePilot } from "./checks/pilot.js";
 import { newTypeErrors, verifyWorkspace } from "./checks/verification.js";
+import { type AgentOptions, parseAgentOptions, reportDir } from "./harness/agent-options.js";
+import type { WindowReport } from "./harness/claude-cli.js";
 import { listFiles, runColdAgent } from "./harness/cold-agent.js";
+import { readDefaultVersion } from "./harness/default-version.js";
 import { ensureFixtureDeps, linkDeps } from "./harness/fixture-deps.js";
-import { type InstalledCli, installPublishedCli } from "./harness/published-cli.js";
+import {
+	type InstalledCli,
+	installLocalCli,
+	installPublishedCli,
+} from "./harness/published-cli.js";
+import { runSchedule } from "./harness/run-loop.js";
+import { ensureMeta, readRecords, recordsFile, type TaskRunRecord } from "./harness/run-records.js";
+import { buildSchedule } from "./harness/schedule.js";
 import { runSmoke } from "./harness/smoke.js";
 import { loadTargetFile, loadTasksFile } from "./harness/target-file.js";
 import { checkTask, ensureTargetDeps } from "./harness/target-workspace.js";
+import { generatePrompt, runTaskArm, taskRecord } from "./harness/task-run.js";
 import { prepareWorkspace, restoreTree, snapshotTree } from "./harness/workspace.js";
 import { TARGETS } from "./targets.js";
-import type { Ablation } from "./types.js";
+import type { Ablation, AgentTask, EvalTarget } from "./types.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_VERSION = "2.2.1";
+const execFileAsync = promisify(execFile);
 
 /** Everything one arm produced, before any judging. */
 interface ArmRun {
@@ -155,19 +174,23 @@ function armLine(r: ArmRun, scores: readonly DimensionScore[]): string {
  * @returns Resolves once the report is written.
  */
 async function main(): Promise<void> {
-	const argv = process.argv.slice(2);
-	const modeIdx = argv.indexOf("--mode");
-	const mode = modeIdx === -1 ? undefined : argv[modeIdx + 1];
-	if (mode === "smoke") return smoke();
-	if (mode === "check") return check(argv);
-	const vIdx = argv.indexOf("--version");
-	const version = vIdx !== -1 ? (argv[vIdx + 1] ?? DEFAULT_VERSION) : DEFAULT_VERSION;
-	const onlyIdx = argv.indexOf("--only");
-	const only = onlyIdx !== -1 ? argv[onlyIdx + 1] : undefined;
-	const tagIdx = argv.indexOf("--tag");
-	const tag = tagIdx !== -1 ? argv[tagIdx + 1] : undefined;
+	const opts = parseAgentOptions(process.argv.slice(2), await readDefaultVersion(REPO_ROOT));
+	if (opts.mode === "smoke") return smoke();
+	if (opts.mode === "check") return check(opts);
+	if (opts.mode === "pilot") return pilot(opts);
+	return fixture(opts);
+}
 
-	const cli = await installPublishedCli(version);
+/**
+ * Fixture mode: the built-in ablations, both arms, judged.
+ *
+ * @param opts - Parsed options.
+ * @returns Resolves once the report is written.
+ */
+async function fixture(opts: AgentOptions): Promise<void> {
+	const { only, tag } = opts;
+	const cli = await installCli(opts);
+	const version = cli.version;
 	const cacheRoot = path.join(REPO_ROOT, "evals", ".cache", "deps");
 	const rows: Record<string, unknown>[] = [];
 
@@ -266,10 +289,10 @@ async function main(): Promise<void> {
 		}
 	}
 
-	const reportDir = path.join(REPO_ROOT, "evals", "report");
-	await fs.mkdir(reportDir, { recursive: true });
+	const dir = reportDir(REPO_ROOT, opts);
+	await fs.mkdir(dir, { recursive: true });
 	const suffix = `${only === undefined ? "" : `-${only}`}${tag === undefined ? "" : `-${tag}`}`;
-	const out = path.join(reportDir, `agent-${version}${suffix}.json`);
+	const out = path.join(dir, `agent-${version}${suffix}.json`);
 	await fs.writeFile(out, `${JSON.stringify({ version, rows }, null, 2)}\n`, "utf8");
 	process.stdout.write(`Report: ${path.relative(REPO_ROOT, out)}\n`);
 }
@@ -291,33 +314,211 @@ async function smoke(): Promise<void> {
 }
 
 /**
- * Check mode: validates every task of a target with no agent (REQ-EVAL-22..24).
+ * Installs the CLI the options name: the workspace build with `--local`
+ * (REQ-EVAL-26), else the given or declared version (REQ-EVAL-25).
  *
- * @param argv - CLI arguments; `--target <file>` is required.
- * @returns Resolves once every task is checked; sets a failing exit code if any is invalid.
- * @throws {Error} If no target file is given.
+ * @param opts - Parsed options.
+ * @returns The installed CLI.
  */
-async function check(argv: readonly string[]): Promise<void> {
-	const tIdx = argv.indexOf("--target");
-	const file = tIdx === -1 ? undefined : argv[tIdx + 1];
-	if (file === undefined) throw new Error("--mode check needs --target <file>");
-	const target = await loadTargetFile(file);
-	const dir = path.dirname(path.resolve(file));
-	const tasks = await loadTasksFile(path.join(dir, `${target.id}.tasks.local.json`));
-	const gatesDir = path.join(dir, `${target.id}.local`, "gates");
+async function installCli(opts: AgentOptions): Promise<InstalledCli> {
+	process.stdout.write(
+		opts.local ? "Packing workspace build...\n" : `Installing dev-sesssion@${opts.version}...\n`,
+	);
+	return opts.local ? installLocalCli(REPO_ROOT) : installPublishedCli(opts.version);
+}
+
+/**
+ * The version label a record carries: the npm version, or `local@<sha>` so a
+ * local build can be traced to its commit.
+ *
+ * @param cli - The installed CLI.
+ * @returns The label.
+ */
+async function versionLabel(cli: InstalledCli): Promise<string> {
+	if (cli.version !== "local") return cli.version;
+	const { stdout } = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], {
+		cwd: REPO_ROOT,
+	});
+	const { stdout: dirty } = await execFileAsync("git", ["status", "--porcelain"], {
+		cwd: REPO_ROOT,
+	});
+	return `local@${stdout.trim()}${dirty.trim() === "" ? "" : "+dirty"}`;
+}
+
+/** A target with its tasks and the gitignored directories beside it. */
+interface TargetContext {
+	readonly target: EvalTarget;
+	readonly tasks: readonly AgentTask[];
+	readonly gatesDir: string;
+	readonly overlayDir: string;
+	readonly depsDir: string | null;
+}
+
+/**
+ * Loads a target file, its tasks, and installs its deps once.
+ *
+ * @param opts - Parsed options; `--target` is required, `--only` filters tasks.
+ * @returns The target context.
+ * @throws {Error} If no target is given, or `--only` names no task.
+ */
+async function loadTarget(opts: AgentOptions): Promise<TargetContext> {
+	if (opts.target === undefined) throw new Error(`--mode ${opts.mode} needs --target <file>`);
+	const target = await loadTargetFile(opts.target);
+	const dir = path.dirname(path.resolve(opts.target));
+	const all = await loadTasksFile(path.join(dir, `${target.id}.tasks.local.json`));
+	const tasks = opts.only === undefined ? all : all.filter((t) => t.id === opts.only);
+	if (tasks.length === 0) throw new Error(`no task with id ${String(opts.only)}`);
+	const local = path.join(dir, `${target.id}.local`);
 	const depsDir = await ensureTargetDeps(
 		path.join(REPO_ROOT, "evals", ".cache", "targets"),
 		target,
 	);
+	return {
+		target,
+		tasks,
+		gatesDir: path.join(local, "gates"),
+		overlayDir: path.join(local, "overlay"),
+		depsDir,
+	};
+}
+
+/**
+ * Check mode: validates every task of a target with no agent (REQ-EVAL-22..24),
+ * including that `init` writes a prompt in the task's workspace.
+ *
+ * @param opts - Parsed options; `--target` is required.
+ * @returns Resolves once every task is checked; sets a failing exit code if any is invalid.
+ */
+async function check(opts: AgentOptions): Promise<void> {
+	const ctx = await loadTarget(opts);
+	const cli = await installCli(opts);
+	process.stdout.write(`dev-sesssion ${await versionLabel(cli)}\n`);
 	let invalid = 0;
-	for (const task of tasks) {
-		const r = await checkTask(target, task, { gatesDir, depsDir });
+	for (const task of ctx.tasks) {
+		const r = await checkTask(ctx.target, task, {
+			gatesDir: ctx.gatesDir,
+			overlayDir: ctx.overlayDir,
+			depsDir: ctx.depsDir,
+			init: (dir) => generatePrompt(cli, task, dir),
+		});
 		process.stdout.write(`${r.valid ? "VALID  " : "INVALID"} ${task.id}\n`);
 		for (const reason of r.reasons) process.stdout.write(`  - ${reason}\n`);
 		if (!r.valid) invalid += 1;
 	}
-	process.stdout.write(`${String(tasks.length - invalid)}/${String(tasks.length)} tasks valid\n`);
+	process.stdout.write(
+		`${String(ctx.tasks.length - invalid)}/${String(ctx.tasks.length)} tasks valid\n`,
+	);
 	if (invalid > 0) process.exitCode = 1;
+}
+
+/** Formats a window's five-hour utilisation. */
+function fivePct(w: WindowReport | null): string {
+	return w?.fiveHour == null ? "?" : `${String(Math.round(w.fiveHour * 100))}%`;
+}
+
+/** One finished run, on one line. */
+function recordLine(r: TaskRunRecord): string {
+	const price = r.listPriceUsd === null ? "?" : `$${r.listPriceUsd.toFixed(2)}`;
+	return (
+		`  turns ${String(r.turns)} · tok ${String(r.inputTokens)} · ${price} list` +
+		` · 5h ${fivePct(r.window.before)}→${fivePct(r.window.during)}` +
+		` · gate ${r.gatePassed ? "PASS" : "FAIL"} · ${r.stoppedBecause}` +
+		(r.tampered.length > 0 ? ` · TAMPERED ${r.tampered.join(", ")}` : "")
+	);
+}
+
+/** One summary row. */
+function summaryLine(s: ArmSummary): string {
+	const five = s.meanFiveHourPerRun === null ? "?" : `${(s.meanFiveHourPerRun * 100).toFixed(1)}%`;
+	const price = s.meanListPriceUsd === null ? "?" : `$${s.meanListPriceUsd.toFixed(2)}`;
+	return (
+		`${s.task.padEnd(12)} ${s.arm.padEnd(9)} pass ${String(s.passes)}/${String(s.runs)}` +
+		` · turns ${s.meanTurns.toFixed(1)} · tok ${Math.round(s.meanInputTokens).toString()}` +
+		` · ${price} list · 5h/run ${five}` +
+		(s.stoppedEarly > 0 ? ` · stopped early ${String(s.stoppedEarly)}` : "") +
+		(s.tampered > 0 ? ` · tampered ${String(s.tampered)}` : "")
+	);
+}
+
+/**
+ * Pilot mode: every task × repeats × both arms, shuffled, on the subscription
+ * (REQ-EVAL-57). Pauses on the usage window and resumes from its records
+ * (REQ-EVAL-52..54). Pilot records are never analysed as measurement.
+ *
+ * @param opts - Parsed options; `--target` is required.
+ * @returns Resolves once the loop ends and the summary is written.
+ */
+async function pilot(opts: AgentOptions): Promise<void> {
+	const ctx = await loadTarget(opts);
+	const cli = await installCli(opts);
+	const cliVersion = await versionLabel(cli);
+	const runId = opts.runId ?? `pilot-${String(opts.seed)}`;
+	const dir = reportDir(REPO_ROOT, opts);
+	const file = recordsFile(dir, runId);
+	const ids = ctx.tasks.map((t) => t.id);
+	await ensureMeta(file, {
+		runId,
+		phase: "pilot",
+		seed: opts.seed,
+		repeats: opts.repeats,
+		tasks: ids,
+		cliVersion,
+	});
+	const schedule = buildSchedule(ids, opts.repeats, opts.seed);
+	const log = (line: string): void => {
+		process.stdout.write(`${line}\n`);
+	};
+	log(`pilot ${runId}: ${String(schedule.length)} runs · dev-sesssion ${cliVersion}`);
+
+	const outcome = await runSchedule({
+		schedule,
+		recordsFile: file,
+		threshold: opts.pauseAt,
+		log,
+		runEntry: async (entry, before) => {
+			log(`▸ [${String(entry.index)}/${String(schedule.length)}] ${entry.key}`);
+			const task = ctx.tasks.find((t) => t.id === entry.task);
+			if (task === undefined) throw new Error(`schedule names unknown task ${entry.task}`);
+			const startedAt = new Date();
+			const result = await runTaskArm({
+				cli,
+				target: ctx.target,
+				task,
+				arm: entry.arm,
+				gatesDir: ctx.gatesDir,
+				overlayDir: ctx.overlayDir,
+				depsDir: ctx.depsDir,
+				agent: runColdAgent,
+			});
+			const record = taskRecord({
+				runId,
+				phase: "pilot",
+				entry,
+				cliVersion,
+				startedAt,
+				durationMs: Date.now() - startedAt.getTime(),
+				before,
+				result,
+			});
+			log(recordLine(record));
+			return { record };
+		},
+	});
+	log(outcome.message);
+
+	const records = (await readRecords(file)).filter((r) => r.phase === "pilot");
+	const rows = summarisePilot(records);
+	log(`\n${String(records.length)}/${String(schedule.length)} runs recorded`);
+	for (const row of rows) log(summaryLine(row));
+	const out = path.join(dir, `agent-pilot-${runId}.json`);
+	await fs.mkdir(dir, { recursive: true });
+	await fs.writeFile(
+		out,
+		`${JSON.stringify({ runId, cliVersion, status: outcome.status, rows }, null, 2)}\n`,
+		"utf8",
+	);
+	log(`Report: ${path.relative(REPO_ROOT, out)}`);
+	if (outcome.status === "stopped") process.exitCode = 1;
 }
 
 main().catch((err: unknown) => {
