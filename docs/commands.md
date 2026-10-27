@@ -797,4 +797,3 @@ was removed: dev-sesssion calls no model and makes no network request. Ask the
 agent in your harness to shorten the file, then run `dev-sesssion update`.
 Running `compact` now exits 1 and says so.
 
-Exits non-zero if `ANTHROPIC_API_KEY` is unset, the file does not exist, or the API call fails.
