@@ -15,6 +15,8 @@
  *
  * Usage: `pnpm eval:agent [--version 2.2.1] [--only <ablation-id>] [--tag <label>]`
  *        `pnpm eval:agent --mode smoke` — re-checks isolation on this CLI version (REQ-EVAL-58)
+ *        `pnpm eval:agent --mode check --target <file>` — oracle, null and sibling checks
+ *          for every task in `<id>.tasks.local.json`; no model call (REQ-EVAL-22..24)
  *
  * `--tag` keeps repeat runs of the same version in separate reports. Repeating
  * an identical configuration is the only way to estimate run-to-run variance,
@@ -38,6 +40,8 @@ import { listFiles, runColdAgent } from "./harness/cold-agent.js";
 import { ensureFixtureDeps, linkDeps } from "./harness/fixture-deps.js";
 import { type InstalledCli, installPublishedCli } from "./harness/published-cli.js";
 import { runSmoke } from "./harness/smoke.js";
+import { loadTargetFile, loadTasksFile } from "./harness/target-file.js";
+import { checkTask, ensureTargetDeps } from "./harness/target-workspace.js";
 import { prepareWorkspace, restoreTree, snapshotTree } from "./harness/workspace.js";
 import { TARGETS } from "./targets.js";
 import type { Ablation } from "./types.js";
@@ -153,7 +157,9 @@ function armLine(r: ArmRun, scores: readonly DimensionScore[]): string {
 async function main(): Promise<void> {
 	const argv = process.argv.slice(2);
 	const modeIdx = argv.indexOf("--mode");
-	if (modeIdx !== -1 && argv[modeIdx + 1] === "smoke") return smoke();
+	const mode = modeIdx === -1 ? undefined : argv[modeIdx + 1];
+	if (mode === "smoke") return smoke();
+	if (mode === "check") return check(argv);
 	const vIdx = argv.indexOf("--version");
 	const version = vIdx !== -1 ? (argv[vIdx + 1] ?? DEFAULT_VERSION) : DEFAULT_VERSION;
 	const onlyIdx = argv.indexOf("--only");
@@ -282,6 +288,36 @@ async function smoke(): Promise<void> {
 	);
 	for (const p of v.problems) process.stdout.write(`  - ${p}\n`);
 	if (!v.pass) process.exitCode = 1;
+}
+
+/**
+ * Check mode: validates every task of a target with no agent (REQ-EVAL-22..24).
+ *
+ * @param argv - CLI arguments; `--target <file>` is required.
+ * @returns Resolves once every task is checked; sets a failing exit code if any is invalid.
+ * @throws {Error} If no target file is given.
+ */
+async function check(argv: readonly string[]): Promise<void> {
+	const tIdx = argv.indexOf("--target");
+	const file = tIdx === -1 ? undefined : argv[tIdx + 1];
+	if (file === undefined) throw new Error("--mode check needs --target <file>");
+	const target = await loadTargetFile(file);
+	const dir = path.dirname(path.resolve(file));
+	const tasks = await loadTasksFile(path.join(dir, `${target.id}.tasks.local.json`));
+	const gatesDir = path.join(dir, `${target.id}.local`, "gates");
+	const depsDir = await ensureTargetDeps(
+		path.join(REPO_ROOT, "evals", ".cache", "targets"),
+		target,
+	);
+	let invalid = 0;
+	for (const task of tasks) {
+		const r = await checkTask(target, task, { gatesDir, depsDir });
+		process.stdout.write(`${r.valid ? "VALID  " : "INVALID"} ${task.id}\n`);
+		for (const reason of r.reasons) process.stdout.write(`  - ${reason}\n`);
+		if (!r.valid) invalid += 1;
+	}
+	process.stdout.write(`${String(tasks.length - invalid)}/${String(tasks.length)} tasks valid\n`);
+	if (invalid > 0) process.exitCode = 1;
 }
 
 main().catch((err: unknown) => {

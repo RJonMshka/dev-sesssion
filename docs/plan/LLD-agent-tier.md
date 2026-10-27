@@ -405,6 +405,32 @@ checks that cost nothing and run before any money is spent:
 Plus the sibling check (REQ-EVAL-24), which stops the `.d.ts` leak even when a
 target is run unpinned in `check` mode.
 
+**What a fair gate tests** (added 2026-10-26, writing the first DevNexus
+tasks). A gate may assert only behaviour that something outside the removed
+file reveals: a caller, a type, a doc, the plan, or the task line. An assertion
+on a member nothing references measures luck, not context, and drags both arms
+to the floor alike. In practice:
+
+- The repo's own test is the gate when every name it asserts is used
+  elsewhere. Otherwise the gate is that test minus the unrevealed assertions,
+  copied rather than rewritten, with a header comment naming what was cut.
+- Where the repo doesn't fix the public shape at all (an export whose methods
+  nothing calls), the task line names it in one extra sentence. It is the same
+  in both arms, so it changes difficulty, not the comparison.
+- Where the docs and the real code disagree (a type comment saying "5xx", code
+  retrying only 429/502–504), the gate tests the overlap. The oracle check
+  catches a gate that strays outside it.
+- A task whose contract is unreachable from the repo (fixed mock credentials
+  and an exact error string that appear nowhere else) is held back, not
+  admitted with a softened gate.
+
+**Dependencies come from a cache copy, never the source.** The first attempt
+symlinked the source checkout's own `node_modules`; vitest then wrote its cache
+into the source. `deps.install` runs once in a `git archive` copy under
+`evals/.cache/targets/<id>-<sha>-<hash>/`, with the calling `pnpm` script's
+`npm_*` variables and pinned-pnpm `PATH` entries removed (`installEnv`), so the
+target's own `packageManager` version runs.
+
 These three are also the harness's own end-to-end test. `--mode check`
 exercises workspace, deps, init, withholding, planting and the gate on a real
 target with a scripted "agent" that either restores the ground truth or does

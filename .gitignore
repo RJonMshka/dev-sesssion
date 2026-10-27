@@ -40,4 +40,6 @@ evals/.cache/
 
 # Eval target files for real repos outside this tree (REQ-EVAL-13)
 evals/targets/*.local.json
+# Hand-written held-out gates for a private target's tasks (REQ-EVAL-21)
+evals/targets/*.local/
 evals/report/local/
