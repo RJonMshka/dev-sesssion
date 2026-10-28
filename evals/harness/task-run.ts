@@ -9,6 +9,15 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import {
+	type HandoffResult,
+	judgeHandoff,
+	parseStatusItems,
+	promptShowsPending,
+	stateTaskProblem,
+	type TaskItem,
+	unindexedFiles,
+} from "../checks/handoff.js";
 import type { GateResult } from "../checks/verification.js";
 import type { AgentTask, EvalTarget } from "../types.js";
 import type { WindowReport } from "./claude-cli.js";
@@ -16,7 +25,12 @@ import type { ColdAgentOptions, ColdAgentRun } from "./cold-agent.js";
 import type { InstalledCli } from "./published-cli.js";
 import type { Phase, TaskRunRecord } from "./run-records.js";
 import type { Arm, ScheduleEntry } from "./schedule.js";
-import { plantGates, prepareTaskWorkspace, runTaskGate } from "./target-workspace.js";
+import {
+	commitWorkspace,
+	plantGates,
+	prepareTaskWorkspace,
+	runTaskGate,
+} from "./target-workspace.js";
 
 /** The part of an installed CLI a task run uses. */
 export type CliRunner = Pick<InstalledCli, "run" | "version">;
@@ -115,6 +129,122 @@ export async function runTaskArm(opts: {
 	}
 }
 
+/** What one handoff run produced: a task run, plus the handoff checks. */
+export interface HandoffArmResult extends TaskArmResult {
+	readonly handoff: HandoffResult;
+}
+
+/**
+ * Runs `status --json` and reads its task list.
+ *
+ * @param cli - The CLI.
+ * @param dir - Workspace root.
+ * @returns The exit code, and the items when it exited 0.
+ */
+async function statusItems(
+	cli: CliRunner,
+	dir: string,
+): Promise<{ readonly exitCode: number; readonly items: TaskItem[] }> {
+	const r = await cli.run(["status", "--json"], dir);
+	return { exitCode: r.exitCode, items: r.exitCode === 0 ? parseStatusItems(r.stdout) : [] };
+}
+
+/**
+ * The active chunk's tasks after `init`, checked against the task's
+ * `stateTask` (REQ-EVAL-65). Used by `--mode check` and before each handoff.
+ *
+ * @param cli - The CLI.
+ * @param task - The task.
+ * @param dir - A workspace `init` has run in.
+ * @returns The items.
+ * @throws {Error} If `status` fails or the `stateTask` isn't one of them.
+ */
+export async function checkStateTask(
+	cli: CliRunner,
+	task: AgentTask,
+	dir: string,
+): Promise<TaskItem[]> {
+	const { exitCode, items } = await statusItems(cli, dir);
+	if (exitCode !== 0) throw new Error(`task ${task.id}: status --json exited ${String(exitCode)}`);
+	const problem = stateTaskProblem(task, items);
+	if (problem !== null) throw new Error(problem);
+	return items;
+}
+
+/**
+ * Reads a workspace file, or "" when it is missing.
+ *
+ * @param dir - Workspace root.
+ * @param rel - Workspace-relative path.
+ * @returns The text.
+ */
+async function readText(dir: string, rel: string): Promise<string> {
+	return await fs.readFile(path.join(dir, rel), "utf8").catch(() => "");
+}
+
+/**
+ * One handoff run (LLD-agent-tier.md, "The handoff check"): a committed
+ * workspace, `init`, the bootstrap agent with `.session/` open, then
+ * `update --yes` and `status --json` before the gate is planted
+ * (REQ-EVAL-62..71).
+ *
+ * @param opts - As {@link runTaskArm}, without an arm: handoff is bootstrap only.
+ * @returns The task run and its handoff checks.
+ * @throws {Error} If the workspace can't be built, init fails, or the
+ *   `stateTask` isn't a task of the chunk — before any agent runs.
+ */
+export async function runHandoffArm(
+	opts: Omit<Parameters<typeof runTaskArm>[0], "arm">,
+): Promise<HandoffArmResult> {
+	const { cli, task } = opts;
+	const ws = await prepareTaskWorkspace(opts.target, task, {
+		remove: true,
+		gatesDir: opts.gatesDir,
+		overlayDir: opts.overlayDir,
+		depsDir: opts.depsDir,
+	});
+	try {
+		await commitWorkspace(ws.dir, opts.target.deps?.link ?? []);
+		const prompt = await generatePrompt(cli, task, ws.dir);
+		const before = await checkStateTask(cli, task, ws.dir);
+		const agent = await opts.agent({
+			workspaceDir: ws.dir,
+			task: task.task,
+			bootstrap: prompt,
+			deny: opts.target.deny ?? [],
+			handoff: true,
+		});
+		const update = await cli.run(["--yes", "--adapter", "claude", "update"], ws.dir);
+		const after = await statusItems(cli, ws.dir);
+		// A finished chunk tags nothing by design (REQ-IDX-31), so there is nothing to miss.
+		const open = after.items.some((i) => i.status !== "done");
+		const unindexed = open
+			? unindexedFiles(agent.filesWritten, await readText(ws.dir, ".session/FILE_INDEX.md"))
+			: [];
+		const next = await readText(ws.dir, ".session/NEXT_PROMPT.md");
+		const tampered = await plantGates(ws.dir, ws.gates);
+		const gate = await runTaskGate(ws.dir, task.gate);
+		const handoff = judgeHandoff({
+			stateTask: task.stateTask ?? "",
+			before,
+			after: after.items,
+			cli: { update: update.exitCode, status: after.exitCode },
+			unindexed,
+			stillPending: promptShowsPending(next, task.stateTask ?? ""),
+			gatePassed: gate.passed,
+		});
+		return {
+			agent,
+			promptSha256: createHash("sha256").update(prompt).digest("hex"),
+			tampered,
+			gate,
+			handoff,
+		};
+	} finally {
+		await ws.cleanup();
+	}
+}
+
 /** Characters of gate output kept in a record. */
 const GATE_TAIL_CHARS = 500;
 
@@ -132,7 +262,7 @@ export function taskRecord(opts: {
 	readonly startedAt: Date;
 	readonly durationMs: number;
 	readonly before: WindowReport | null;
-	readonly result: TaskArmResult;
+	readonly result: TaskArmResult | HandoffArmResult;
 }): TaskRunRecord {
 	const { agent, gate } = opts.result;
 	return {
@@ -161,5 +291,6 @@ export function taskRecord(opts: {
 		tampered: opts.result.tampered,
 		gatePassed: gate.passed,
 		gateTail: gate.output.slice(-GATE_TAIL_CHARS),
+		...("handoff" in opts.result ? { handoff: opts.result.handoff } : {}),
 	};
 }

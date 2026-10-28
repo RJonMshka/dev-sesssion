@@ -52,6 +52,13 @@ describe("parseAgentOptions (REQ-EVAL-25, 26)", () => {
 		});
 	});
 
+	it("defaults handoff to one run per task (REQ-EVAL-62)", () => {
+		expect(parseAgentOptions(["--mode", "handoff"], "3.0.0")).toMatchObject({
+			mode: "handoff",
+			repeats: 1,
+		});
+	});
+
 	it("rejects a malformed number rather than running with NaN", () => {
 		expect(() => parseAgentOptions(["--repeats", "x"], "3.0.0")).toThrow(/--repeats/);
 		expect(() => parseAgentOptions(["--pause-at", "2"], "3.0.0")).toThrow(/--pause-at/);

@@ -67,6 +67,11 @@ export interface AgentTask {
 	readonly chunk: number;
 	/** The task line. Identical across arms. */
 	readonly task: string;
+	/**
+	 * Handoff mode: the active-chunk task this run should complete, exactly as
+	 * `status --json` lists it (REQ-EVAL-65).
+	 */
+	readonly stateTask?: string;
 	/** Files deleted before `init`; their content is the ground truth. */
 	readonly removeFiles: readonly string[];
 	readonly gate: TaskGate;

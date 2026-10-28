@@ -11,11 +11,12 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import type { HandoffResult } from "../checks/handoff.js";
 import type { StopReason, ToolEvent, Usage, WindowReport } from "./claude-cli.js";
 import type { Arm } from "./schedule.js";
 
 /** Which experiment a run belongs to. Only `measure` runs are analysed (REQ-EVAL-36, -57). */
-export type Phase = "pilot" | "calibrate" | "measure";
+export type Phase = "handoff" | "pilot" | "calibrate" | "measure";
 
 /** Everything kept about one run. */
 export interface TaskRunRecord {
@@ -54,6 +55,8 @@ export interface TaskRunRecord {
 	readonly gatePassed: boolean;
 	/** The end of the gate's output, for reading a failure. */
 	readonly gateTail: string;
+	/** Handoff runs only (REQ-EVAL-66..71). */
+	readonly handoff?: HandoffResult;
 }
 
 /**

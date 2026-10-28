@@ -55,12 +55,26 @@ import {
 	installPublishedCli,
 } from "./harness/published-cli.js";
 import { runSchedule } from "./harness/run-loop.js";
-import { ensureMeta, readRecords, recordsFile, type TaskRunRecord } from "./harness/run-records.js";
-import { buildSchedule } from "./harness/schedule.js";
+import {
+	ensureMeta,
+	type Phase,
+	readRecords,
+	recordsFile,
+	type TaskRunRecord,
+} from "./harness/run-records.js";
+import { buildSchedule, type Arm as ScheduleArm, type ScheduleEntry } from "./harness/schedule.js";
 import { runSmoke } from "./harness/smoke.js";
 import { loadTargetFile, loadTasksFile } from "./harness/target-file.js";
 import { checkTask, ensureTargetDeps } from "./harness/target-workspace.js";
-import { generatePrompt, runTaskArm, taskRecord } from "./harness/task-run.js";
+import {
+	checkStateTask,
+	generatePrompt,
+	type HandoffArmResult,
+	runHandoffArm,
+	runTaskArm,
+	type TaskArmResult,
+	taskRecord,
+} from "./harness/task-run.js";
 import { prepareWorkspace, restoreTree, snapshotTree } from "./harness/workspace.js";
 import { TARGETS } from "./targets.js";
 import type { Ablation, AgentTask, EvalTarget } from "./types.js";
@@ -178,6 +192,7 @@ async function main(): Promise<void> {
 	if (opts.mode === "smoke") return smoke();
 	if (opts.mode === "check") return check(opts);
 	if (opts.mode === "pilot") return pilot(opts);
+	if (opts.mode === "handoff") return handoff(opts);
 	return fixture(opts);
 }
 
@@ -399,7 +414,11 @@ async function check(opts: AgentOptions): Promise<void> {
 			gatesDir: ctx.gatesDir,
 			overlayDir: ctx.overlayDir,
 			depsDir: ctx.depsDir,
-			init: (dir) => generatePrompt(cli, task, dir),
+			// A stateTask init doesn't produce would fail every handoff run (REQ-EVAL-65).
+			init: async (dir) => {
+				await generatePrompt(cli, task, dir);
+				if (task.stateTask !== undefined) await checkStateTask(cli, task, dir);
+			},
 		});
 		process.stdout.write(`${r.valid ? "VALID  " : "INVALID"} ${task.id}\n`);
 		for (const reason of r.reasons) process.stdout.write(`  - ${reason}\n`);
@@ -440,36 +459,48 @@ function summaryLine(s: ArmSummary): string {
 	);
 }
 
+/** What differs between the scheduled modes. */
+interface LoopMode {
+	readonly phase: Phase;
+	readonly arms: readonly ScheduleArm[];
+	/** Runs one entry's task. */
+	readonly runOne: (
+		ctx: TargetContext,
+		cli: InstalledCli,
+		task: AgentTask,
+		entry: ScheduleEntry,
+	) => Promise<TaskArmResult | HandoffArmResult>;
+}
+
 /**
- * Pilot mode: every task × repeats × both arms, shuffled, on the subscription
- * (REQ-EVAL-57). Pauses on the usage window and resumes from its records
- * (REQ-EVAL-52..54). Pilot records are never analysed as measurement.
+ * The scheduled loop behind pilot and handoff: records, pause and resume on
+ * the usage window (REQ-EVAL-52..54, -61).
  *
  * @param opts - Parsed options; `--target` is required.
- * @returns Resolves once the loop ends and the summary is written.
+ * @param mode - The phase, arms and per-entry runner.
+ * @returns The run id, the records file, and how the loop ended.
  */
-async function pilot(opts: AgentOptions): Promise<void> {
+async function scheduledRuns(
+	opts: AgentOptions,
+	mode: LoopMode,
+): Promise<{ runId: string; cliVersion: string; file: string; status: string; total: number }> {
 	const ctx = await loadTarget(opts);
+	if (mode.phase === "handoff") requireStateTasks(ctx.tasks);
 	const cli = await installCli(opts);
 	const cliVersion = await versionLabel(cli);
-	const runId = opts.runId ?? `pilot-${String(opts.seed)}`;
-	const dir = reportDir(REPO_ROOT, opts);
-	const file = recordsFile(dir, runId);
+	const runId = opts.runId ?? `${mode.phase}-${String(opts.seed)}`;
+	const file = recordsFile(reportDir(REPO_ROOT, opts), runId);
 	const ids = ctx.tasks.map((t) => t.id);
 	await ensureMeta(file, {
 		runId,
-		phase: "pilot",
+		phase: mode.phase,
 		seed: opts.seed,
 		repeats: opts.repeats,
 		tasks: ids,
 		cliVersion,
 	});
-	const schedule = buildSchedule(ids, opts.repeats, opts.seed);
-	const log = (line: string): void => {
-		process.stdout.write(`${line}\n`);
-	};
-	log(`pilot ${runId}: ${String(schedule.length)} runs · dev-sesssion ${cliVersion}`);
-
+	const schedule = buildSchedule(ids, opts.repeats, opts.seed, mode.arms);
+	log(`${mode.phase} ${runId}: ${String(schedule.length)} runs · dev-sesssion ${cliVersion}`);
 	const outcome = await runSchedule({
 		schedule,
 		recordsFile: file,
@@ -480,23 +511,15 @@ async function pilot(opts: AgentOptions): Promise<void> {
 			const task = ctx.tasks.find((t) => t.id === entry.task);
 			if (task === undefined) throw new Error(`schedule names unknown task ${entry.task}`);
 			const startedAt = new Date();
-			const result = await runTaskArm({
-				cli,
-				target: ctx.target,
-				task,
-				arm: entry.arm,
-				gatesDir: ctx.gatesDir,
-				overlayDir: ctx.overlayDir,
-				depsDir: ctx.depsDir,
-				agent: runColdAgent,
-			});
+			const result = await mode.runOne(ctx, cli, task, entry);
+			const durationMs = Date.now() - startedAt.getTime();
 			const record = taskRecord({
 				runId,
-				phase: "pilot",
+				phase: mode.phase,
 				entry,
 				cliVersion,
 				startedAt,
-				durationMs: Date.now() - startedAt.getTime(),
+				durationMs,
 				before,
 				result,
 			});
@@ -505,20 +528,136 @@ async function pilot(opts: AgentOptions): Promise<void> {
 		},
 	});
 	log(outcome.message);
-
-	const records = (await readRecords(file)).filter((r) => r.phase === "pilot");
-	const rows = summarisePilot(records);
-	log(`\n${String(records.length)}/${String(schedule.length)} runs recorded`);
-	for (const row of rows) log(summaryLine(row));
-	const out = path.join(dir, `agent-pilot-${runId}.json`);
-	await fs.mkdir(dir, { recursive: true });
-	await fs.writeFile(
-		out,
-		`${JSON.stringify({ runId, cliVersion, status: outcome.status, rows }, null, 2)}\n`,
-		"utf8",
-	);
-	log(`Report: ${path.relative(REPO_ROOT, out)}`);
 	if (outcome.status === "stopped") process.exitCode = 1;
+	return { runId, cliVersion, file, status: outcome.status, total: schedule.length };
+}
+
+/** Writes a line to stdout. */
+function log(line: string): void {
+	process.stdout.write(`${line}\n`);
+}
+
+/**
+ * Refuses a handoff over tasks with no `stateTask` (REQ-EVAL-65).
+ *
+ * @param tasks - The tasks to run.
+ * @throws {Error} Naming every task without one.
+ */
+function requireStateTasks(tasks: readonly AgentTask[]): void {
+	const missing = tasks.filter((t) => t.stateTask === undefined).map((t) => t.id);
+	if (missing.length > 0)
+		throw new Error(
+			`--mode handoff needs a stateTask on every task; missing: ${missing.join(", ")}`,
+		);
+}
+
+/**
+ * Writes a mode's JSON report beside its records.
+ *
+ * @param opts - Parsed options.
+ * @param name - The report's file name.
+ * @param body - The report.
+ * @returns Resolves once written.
+ */
+async function writeReport(opts: AgentOptions, name: string, body: unknown): Promise<void> {
+	const dir = reportDir(REPO_ROOT, opts);
+	await fs.mkdir(dir, { recursive: true });
+	const out = path.join(dir, name);
+	await fs.writeFile(out, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+	log(`Report: ${path.relative(REPO_ROOT, out)}`);
+}
+
+/**
+ * Pilot mode: every task × repeats × both arms, shuffled, on the subscription
+ * (REQ-EVAL-57). Pauses on the usage window and resumes from its records
+ * (REQ-EVAL-52..54). Pilot records are never analysed as measurement.
+ *
+ * @param opts - Parsed options; `--target` is required.
+ * @returns Resolves once the loop ends and the summary is written.
+ */
+async function pilot(opts: AgentOptions): Promise<void> {
+	const run = await scheduledRuns(opts, {
+		phase: "pilot",
+		arms: ["bootstrap", "control"],
+		runOne: (ctx, cli, task, entry) =>
+			runTaskArm({
+				cli,
+				target: ctx.target,
+				task,
+				arm: entry.arm,
+				...dirsOf(ctx),
+				agent: runColdAgent,
+			}),
+	});
+	const records = (await readRecords(run.file)).filter((r) => r.phase === "pilot");
+	const rows = summarisePilot(records);
+	log(`\n${String(records.length)}/${String(run.total)} runs recorded`);
+	for (const row of rows) log(summaryLine(row));
+	await writeReport(opts, `agent-pilot-${run.runId}.json`, {
+		runId: run.runId,
+		cliVersion: run.cliVersion,
+		status: run.status,
+		rows,
+	});
+}
+
+/**
+ * Handoff mode: one bootstrap session per task and repeat, each checked for
+ * leaving `.session/` right for the next session (REQ-EVAL-62..71).
+ *
+ * @param opts - Parsed options; `--target` is required.
+ * @returns Resolves once the loop ends and the summary is written; sets a
+ *   failing exit code when any recorded run failed its handoff.
+ */
+async function handoff(opts: AgentOptions): Promise<void> {
+	const run = await scheduledRuns(opts, {
+		phase: "handoff",
+		arms: ["bootstrap"],
+		runOne: (ctx, cli, task) =>
+			runHandoffArm({ cli, target: ctx.target, task, ...dirsOf(ctx), agent: runColdAgent }),
+	});
+	const records = (await readRecords(run.file)).filter((r) => r.phase === "handoff");
+	log(`\n${String(records.length)}/${String(run.total)} runs recorded`);
+	for (const r of records) log(`${r.key.padEnd(24)} ${handoffVerdict(r)}`);
+	const passed = records.filter((r) => r.handoff?.passed === true).length;
+	log(`${String(passed)}/${String(records.length)} handoffs passed`);
+	if (passed < records.length) process.exitCode = 1;
+	await writeReport(opts, `agent-handoff-${run.runId}.json`, {
+		runId: run.runId,
+		cliVersion: run.cliVersion,
+		status: run.status,
+		runs: records.map((r) => ({
+			key: r.key,
+			turns: r.turns,
+			stoppedBecause: r.stoppedBecause,
+			listPriceUsd: r.listPriceUsd,
+			fiveHour: {
+				before: r.window.before?.fiveHour ?? null,
+				during: r.window.during?.fiveHour ?? null,
+			},
+			handoff: r.handoff ?? null,
+		})),
+	});
+}
+
+/** The gitignored directories a task run reads. */
+function dirsOf(ctx: TargetContext): {
+	gatesDir: string;
+	overlayDir: string;
+	depsDir: string | null;
+} {
+	return { gatesDir: ctx.gatesDir, overlayDir: ctx.overlayDir, depsDir: ctx.depsDir };
+}
+
+/** A handoff record's verdict on one line: PASS, or the failed checks. */
+function handoffVerdict(r: TaskRunRecord): string {
+	if (r.handoff === undefined) return "no handoff result";
+	if (r.handoff.passed) return "PASS";
+	const extra = [
+		r.handoff.otherChanged.length > 0 ? `also changed: ${r.handoff.otherChanged.join(", ")}` : "",
+		r.handoff.unindexed.length > 0 ? `unindexed: ${r.handoff.unindexed.join(", ")}` : "",
+	].filter((x) => x !== "");
+	return `FAIL ${r.handoff.failed.join(", ")}${extra.length > 0 ? ` (${extra.join("; ")})` : ""}`;
 }
 
 main().catch((err: unknown) => {

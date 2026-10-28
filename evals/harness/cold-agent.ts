@@ -6,6 +6,8 @@
  * only difference between the bootstrap and control arms is the generated
  * context in the opening message. Without that block the control agent could
  * read the session files and the arms would collapse into one condition.
+ * Handoff mode, which runs no control arm, is the one exception: it opens
+ * `.session/` and `CLAUDE.md`, because updating the session is the task.
  *
  * @module
  */
@@ -89,8 +91,14 @@ export async function listFiles(workspaceDir: string): Promise<string[]> {
 	return out.sort();
 }
 
+/**
+ * What a handoff agent may read (and write) that every other agent is denied:
+ * the session it must update, and the instructions that say how (REQ-EVAL-63).
+ */
+export const HANDOFF_ALLOWED: readonly string[] = [".session", "CLAUDE.md"];
+
 /** Shared instruction, appended to Claude Code's own system prompt — identical across arms. */
-const TASK_FRAMING = [
+export const TASK_FRAMING = [
 	"You are working in an existing TypeScript project.",
 	"Match the surrounding code's conventions, imports, and error-handling style exactly.",
 	"Write real, complete implementations — never placeholders or TODOs.",
@@ -137,6 +145,41 @@ export interface ColdAgentOptions {
 	readonly deny?: readonly string[];
 	readonly maxTurns?: number;
 	readonly spawn?: Spawn;
+	/**
+	 * Handoff mode: `.session/` and `CLAUDE.md` are open, and `CLAUDE.md` is in
+	 * the system prompt (REQ-EVAL-63, -64). Bootstrap only.
+	 */
+	readonly handoff?: boolean;
+}
+
+/**
+ * The system prompt a handoff agent gets: the framing, then the workspace
+ * `CLAUDE.md`, standing in for Claude Code loading it (REQ-EVAL-64).
+ *
+ * @param claudeMd - The workspace `CLAUDE.md`, or null when there is none.
+ * @returns The `--append-system-prompt` text.
+ */
+function handoffSystemPrompt(claudeMd: string | null): string {
+	if (claudeMd === null) return TASK_FRAMING;
+	return `${TASK_FRAMING}\n\nContents of CLAUDE.md (project instructions, as Claude Code loads them):\n\n${claudeMd.trim()}`;
+}
+
+/**
+ * The `claude` argv for one cold-agent session.
+ *
+ * @param opts - See {@link ColdAgentOptions}.
+ * @param claudeMd - The workspace `CLAUDE.md`; used only in handoff mode.
+ * @returns Arguments for `claude`.
+ */
+export function coldAgentArgs(opts: ColdAgentOptions, claudeMd: string | null): string[] {
+	const handoff = opts.handoff === true;
+	const fixed = handoff ? AGENT_DENIED.filter((d) => !HANDOFF_ALLOWED.includes(d)) : AGENT_DENIED;
+	return agentArgs({
+		prompt: openingMessage(opts.task, opts.bootstrap),
+		tools: AGENT_TOOLS,
+		deny: [...fixed, ...(opts.deny ?? [])],
+		appendSystemPrompt: handoff ? handoffSystemPrompt(claudeMd) : TASK_FRAMING,
+	});
 }
 
 /**
@@ -145,14 +188,13 @@ export interface ColdAgentOptions {
  * @param opts - See {@link ColdAgentOptions}.
  * @returns The trace and why the session ended.
  */
-export function runColdAgentTrace(opts: ColdAgentOptions): Promise<ClaudeRun> {
-	const args = agentArgs({
-		prompt: openingMessage(opts.task, opts.bootstrap),
-		tools: AGENT_TOOLS,
-		deny: [...AGENT_DENIED, ...(opts.deny ?? [])],
-		appendSystemPrompt: TASK_FRAMING,
-	});
-	return runClaude({
+export async function runColdAgentTrace(opts: ColdAgentOptions): Promise<ClaudeRun> {
+	const claudeMd =
+		opts.handoff === true
+			? await fs.readFile(path.join(opts.workspaceDir, "CLAUDE.md"), "utf8").catch(() => null)
+			: null;
+	const args = coldAgentArgs(opts, claudeMd);
+	return await runClaude({
 		cwd: opts.workspaceDir,
 		args,
 		expected: { model: AGENT_MODEL, tools: AGENT_TOOLS },

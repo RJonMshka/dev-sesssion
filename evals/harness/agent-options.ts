@@ -7,9 +7,9 @@
 import * as path from "node:path";
 
 /** The agent tier's modes. `fixture` is the original built-in-fixture ablation run. */
-export type AgentMode = "fixture" | "smoke" | "check" | "pilot";
+export type AgentMode = "fixture" | "smoke" | "check" | "handoff" | "pilot";
 
-const MODES: readonly AgentMode[] = ["fixture", "smoke", "check", "pilot"];
+const MODES: readonly AgentMode[] = ["fixture", "smoke", "check", "handoff", "pilot"];
 
 /** Parsed options. */
 export interface AgentOptions {
@@ -75,7 +75,12 @@ export function parseAgentOptions(argv: readonly string[], defaultVersion: strin
 		...(only === undefined ? {} : { only }),
 		...(tag === undefined ? {} : { tag }),
 		...(runId === undefined ? {} : { runId }),
-		repeats: numberOf(argv, "--repeats", 3, (n) => Number.isInteger(n) && n >= 1),
+		repeats: numberOf(
+			argv,
+			"--repeats",
+			mode === "handoff" ? 1 : 3,
+			(n) => Number.isInteger(n) && n >= 1,
+		),
 		seed: numberOf(argv, "--seed", 1, Number.isInteger),
 		pauseAt: numberOf(argv, "--pause-at", 0.7, (n) => n > 0 && n <= 1),
 	};

@@ -173,6 +173,40 @@ export async function prepareTaskWorkspace(
 }
 
 /**
+ * Makes a workspace a git repository with one commit, so `update --yes` can
+ * see which files a session touched (LLD-agent-tier.md, "Why `git init`").
+ * Linked dependency paths are excluded, never committed.
+ *
+ * @param dir - Workspace root.
+ * @param exclude - Workspace-relative paths to keep out of the commit.
+ * @returns Resolves once the commit exists.
+ * @throws {Error} If git fails.
+ */
+export async function commitWorkspace(dir: string, exclude: readonly string[]): Promise<void> {
+	const git = (args: string[]): Promise<unknown> =>
+		execFileAsync(
+			"git",
+			[
+				"-c",
+				"user.email=eval@dev-sesssion.invalid",
+				"-c",
+				"user.name=eval",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{ cwd: dir },
+		);
+	await git(["init", "-q", "--initial-branch=main"]);
+	await fs.writeFile(
+		path.join(dir, ".git", "info", "exclude"),
+		exclude.map((p) => `/${p}`).join("\n"),
+	);
+	await git(["add", "-A"]);
+	await git(["commit", "-q", "--allow-empty", "-m", "eval workspace"]);
+}
+
+/**
  * Writes the held-out gate into a workspace, overwriting anything the agent
  * wrote there (REQ-EVAL-21).
  *

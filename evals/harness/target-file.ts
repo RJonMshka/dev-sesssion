@@ -174,7 +174,7 @@ function readGate(id: string, v: unknown): TaskGate {
  */
 function readTask(v: unknown): AgentTask {
 	if (!isRecord(v)) throw new Error("each task must be an object");
-	const { id, chunk, task, removeFiles, gate } = v;
+	const { id, chunk, task, removeFiles, gate, stateTask } = v;
 	if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(id))
 		throw new Error("task id must be lowercase letters, digits and dashes");
 	if (typeof chunk !== "number" || chunk <= 0)
@@ -185,7 +185,16 @@ function readTask(v: unknown): AgentTask {
 		relPath(`task ${id}: removeFiles`, p),
 	);
 	if (removed.length === 0) throw new Error(`task ${id}: removeFiles must name at least one file`);
-	return { id, chunk, task, removeFiles: removed, gate: readGate(id, gate) };
+	if (stateTask !== undefined && (typeof stateTask !== "string" || stateTask.trim() === ""))
+		throw new Error(`task ${id}: stateTask must be a non-empty string`);
+	return {
+		id,
+		chunk,
+		task,
+		...(stateTask === undefined ? {} : { stateTask }),
+		removeFiles: removed,
+		gate: readGate(id, gate),
+	};
 }
 
 /**
