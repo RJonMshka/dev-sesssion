@@ -20,6 +20,15 @@ same rule. What changes is in [Running on the
 subscription](#running-on-the-subscription) and REQ-EVAL-46..59. REQ-EVAL-33 is
 withdrawn. Everything else stands.
 
+**Revised 2026-10-27: handoff mode comes before the pilot.** The owner's
+call: before spending windows on an A/B pilot, check that *one* session
+finishes *one* task from its `NEXT_PROMPT` and leaves `.session/` right for
+the next session. That is the product's core loop, and nothing tests it with
+an agent. It runs the bootstrap arm only and costs a few runs, not 0.7 of a
+window. See [The handoff check](#the-handoff-check-req-eval-62-71) and
+REQ-EVAL-62..71; REQ-EVAL-49 is amended for it. The pilot stays built and is
+not run until the handoff passes.
+
 ---
 
 ## Problem
@@ -224,9 +233,15 @@ plugin or slash command, an auto-memory path, or a model other than the
 declared one, then the cold-agent runner shall end the run, report the
 environment invalid, and count the run in neither arm.
 
-**REQ-EVAL-49**: The cold-agent runner shall deny the agent the denied paths
-(`cold-agent.ts:28`, plus the target's `deny`) through permission deny rules
-that apply to Read, Grep and Glob alike, identically in both arms.
+**REQ-EVAL-49** (amended 2026-10-27): Outside handoff mode, the cold-agent
+runner shall deny the agent the denied paths (`cold-agent.ts:28`, plus the
+target's `deny`) through permission deny rules that apply to Read, Grep and
+Glob alike, identically in both arms. *Amended because the generated prompt
+points the agent at `@.session/PLAN_N.md` and `@CLAUDE.md`, and a session
+that can't read or write `.session/` can't do the handoff at all. Handoff
+mode (REQ-EVAL-63) lifts the rule for `.session/` and `CLAUDE.md` only; the
+A/B modes keep it, because there control reading `.session/` would collapse
+the arms.*
 
 **REQ-EVAL-50**: When the agent's assistant turns exceed the turn cap, the
 cold-agent runner shall end the agent process and record the run as stopped at
@@ -279,6 +294,48 @@ pinned commit and before removing the task's files.
 **REQ-EVAL-61**: When a run ends other than by a usage limit or an invalid
 environment, the agent tier shall append its run record to the run id's record
 file before it starts the next run.
+
+### The handoff (added 2026-10-27)
+
+**REQ-EVAL-62**: While in handoff mode, the agent tier shall run each given
+task in the bootstrap arm only, `--repeats` times (default 1), and shall run
+no control arm.
+
+**REQ-EVAL-63**: While in handoff mode, the cold-agent runner shall let the
+agent read and write `.session/` and read `CLAUDE.md`, and shall keep every
+other denied path denied.
+
+**REQ-EVAL-64**: While in handoff mode, the cold-agent runner shall append the
+workspace `CLAUDE.md` to the agent's system prompt, standing in for Claude
+Code loading it, which `--setting-sources ""` prevents.
+
+**REQ-EVAL-65**: If a task given to handoff mode has no `stateTask`, or its
+`stateTask` is not a task of the active chunk after `init`, then the harness
+shall report the task invalid and run no agent on it.
+
+**REQ-EVAL-66**: When a handoff run's agent stops, the harness shall run
+`update --yes` and then `status --json` in the workspace before planting the
+gate, and shall record both exit codes.
+
+**REQ-EVAL-67**: The handoff record shall report the task ticked only if
+`status --json` lists the `stateTask` as `done`.
+
+**REQ-EVAL-68**: The handoff record shall list every other active-chunk task
+whose status after the run differs from its status after `init`.
+
+**REQ-EVAL-69**: While a task of the active chunk is still not done after
+the run, the handoff record shall list each file the agent wrote outside
+`.session/` that `FILE_INDEX.md` does not name after `update`. *Once every
+task is done, `update` tags nothing by design (REQ-IDX-31), so an unnamed
+file then isn't a handoff fault.*
+
+**REQ-EVAL-70**: The handoff record shall report whether the regenerated
+`NEXT_PROMPT.md` still shows the `stateTask` as pending.
+
+**REQ-EVAL-71**: The agent tier shall report a handoff run as passed only if
+its gate passes, both CLI commands exit 0, the `stateTask` is ticked, no other
+task changed, no written file is unindexed, and the prompt no longer shows the
+`stateTask` as pending. It shall name each check that failed.
 
 ---
 
@@ -811,6 +868,67 @@ no record and stays pending (REQ-EVAL-53), and the loop then pauses. A run
 that ends `invalid_env` gets no record either, and the loop stops: the next
 run would be just as invalid.
 
+### The handoff check (REQ-EVAL-62..71)
+
+The question is not "does the context help" but "does the loop work": a cold
+session, given only what dev-sesssion generated, does one task and leaves the
+state so the *next* generated prompt is right. Nothing is compared, so there
+is no control arm (REQ-EVAL-62), and the arms' deny symmetry stops mattering
+(REQ-EVAL-63).
+
+```
+pinned tree + overlay − removeFiles
+  │  git init + commit (fixed identity)     update --yes reads git to tag touched files
+  │  init --yes --adapter claude --chunk N
+  │  status --json  ─────────────────────►  before: every task's status
+  ▼
+agent (bootstrap prompt + task line; .session/ rw, CLAUDE.md r + in system prompt)
+  ▼
+update --yes ─► status --json ─► read FILE_INDEX.md, NEXT_PROMPT.md   REQ-EVAL-66..70
+  ▼
+plant gate ─► run gate                                                  REQ-EVAL-21
+```
+
+**Why `git init`.** `update --yes` finds the files a session touched through
+git (REQ-IDX-19..41, touch tagging). A workspace from `git archive` has no
+repository, so without one `update` would index nothing and every new file
+would read as unindexed. The commit is made after `removeFiles`, so the file
+the agent writes is new to git, as it would be in real use. `.git` stays
+denied.
+
+**Why `CLAUDE.md` in the system prompt.** In real use Claude Code loads the
+project `CLAUDE.md`, and the managed block in it is the only place the
+product tells a session to update `SESSION_STATE.md` at the end
+(`claude` adapter, "Session workflow"). `--setting-sources ""` stops that
+loading, and enabling `project` sources would also load the target's
+`.claude/` skills, which REQ-EVAL-48 refuses. So the harness reads the
+workspace `CLAUDE.md` after `init` and appends it, labelled as project
+instructions (REQ-EVAL-64). `TASK_FRAMING` is unchanged.
+
+**`stateTask`.** A new optional field in the tasks file: the exact text of
+the active-chunk task this run should complete, as `status --json` lists it
+(REQ-ORC-8). Handoff refuses a task without one, and `--mode check` reports a
+`stateTask` that `init` doesn't produce (REQ-EVAL-65), so a typo costs no
+usage.
+
+**The checks**, all read from the product's own output, never from a
+hand-parsed `SESSION_STATE.md`:
+
+| Check | Source | Fails when |
+|---|---|---|
+| `gate` | the held-out test | it fails |
+| `cli` | exit codes of `update --yes`, `status --json` | either is non-zero (state no longer parses, or a schema refused it) |
+| `ticked` | `status --json` `tasks.items` | `stateTask` is not `done` |
+| `otherChanged` | the same, against the list after `init` | any other task's status moved |
+| `unindexed` | `FILE_INDEX.md` table cells | an agent-written file outside `.session/` isn't named, while the chunk still has an open task |
+| `stillPending` | regenerated `NEXT_PROMPT.md` | a `Next` line or `[ ]` item shows `stateTask` |
+
+A record holds every check, so one run says which part of the loop broke.
+
+**What it can't say.** One pass is not a rate, and nothing here says the
+context made the agent better. That is still the pilot's and measurement's
+job, which go ahead once handoff passes on all three tasks.
+
 ### The pilot (REQ-EVAL-57)
 
 Before calibrating eight tasks and measuring six, a pilot spends one or two
@@ -1032,6 +1150,12 @@ It is the measurement.
 | REQ-EVAL-59 | unit | The judge and probe callers pass `--tools ""` through the same spawn seam, and parse the `json` result |
 | REQ-EVAL-60 | unit | A temp repo whose overlay holds `docs/PLAN.md`, absent from the commit: the workspace has it, with the overlay's content. An overlay file a task removes is gone from the workspace and is in the ground truth |
 | REQ-EVAL-61 | unit | A scripted 3-entry loop: after each run the record file has one more line; a `usage_limit` run and an `invalid_env` run add none |
+| REQ-EVAL-62 | unit | A handoff schedule for 3 tasks × 1 repeat has 3 entries, all `bootstrap` |
+| REQ-EVAL-63 | unit | `agentArgs` for a handoff run: no deny rule matches `.session` or `CLAUDE.md`; `.git`, `AGENTS.md` and the target's `deny` are still denied |
+| REQ-EVAL-64 | unit | The handoff system prompt holds `TASK_FRAMING` and the workspace `CLAUDE.md` text; outside handoff it holds `TASK_FRAMING` only |
+| REQ-EVAL-65 | unit | A task with no `stateTask` → invalid, agent stub never called; a `stateTask` absent from `status --json` after a real `init` on a fixture → invalid |
+| REQ-EVAL-66..71 | unit | Scripted agent over a real `init` of a fixture plan (built CLI): (a) writes the file and ticks the task in `SESSION_STATE.md` → every check passes; (b) writes the file only → `ticked` fails; (c) ticks two tasks → `otherChanged` names the second; (d) ticks the wrong task → `ticked` false, `otherChanged` names it; (e) writes an extra file → `update` indexes it through the workspace's git. Watch it fail: count any `done` task as `ticked` and (d) must go red; drop `commitWorkspace` and (a) and (e) must go red |
+| — | eval (paid, manual) | `--mode handoff --target` on DevNexus, 3 tasks × 1, after `--mode check` and `--mode smoke` pass |
 | — | eval (paid, manual) | `--mode calibrate`, then a committed pre-registration, then `--mode measure --tag <run-id>`. Results go into `EVAL_REPORT.md` as aggregate numbers only, without target file names |
 
 **Watch it fail first.** These are the ones that matter most:
