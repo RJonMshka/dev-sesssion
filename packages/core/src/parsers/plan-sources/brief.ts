@@ -71,10 +71,18 @@ function cap(text: string): string {
  * read as they did in the plan. A checkbox inside a fence is code and stays.
  *
  * @param lines - The section body, from `scanLines`.
+ * @param opts - `keepCheckboxes` when the section's tasks come from a
+ *   numbered list, so its checkboxes are done criteria, not tasks (REQ-PS-22).
  * @returns The brief, or `undefined` when the section is only tasks.
  */
-export function extractBrief(lines: readonly ScannedLine[]): string | undefined {
-	const withoutTasks = lines.filter((l) => l.inFence || parseTaskLine(l.trimmed) === undefined);
+export function extractBrief(
+	lines: readonly ScannedLine[],
+	opts: { readonly keepCheckboxes?: boolean } = {},
+): string | undefined {
+	const withoutTasks =
+		opts.keepCheckboxes === true
+			? [...lines]
+			: lines.filter((l) => l.inFence || parseTaskLine(l.trimmed) === undefined);
 	const text = dropEmptyHeadings(withoutTasks)
 		.map((l) => l.raw.trimEnd())
 		.join("\n")

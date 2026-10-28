@@ -185,6 +185,67 @@ export function parseTaskLine(trimmed: string): Task | undefined {
 	return undefined;
 }
 
+/** Matches a numbered list item, `1. text` or `1) text`, keeping its indent. */
+const NUMBERED_ITEM_RE = /^(\s*)\d+[.)]\s+(.+)$/;
+
+/** Matches a subheading that names a section's work list. */
+const TASKS_HEADING_RE = /^tasks$/i;
+
+/**
+ * The lines under a section's first `Tasks` subheading, up to the next heading
+ * at its depth or shallower.
+ *
+ * @param lines - A section body, from {@link scanLines}.
+ * @returns The subheading's body, or `undefined` when there is no such heading.
+ */
+function tasksHeadingBody(lines: readonly ScannedLine[]): ScannedLine[] | undefined {
+	const start = lines.findIndex((l) => {
+		const h = l.inFence ? undefined : parseHeading(l.trimmed);
+		return h !== undefined && TASKS_HEADING_RE.test(h.text.trim());
+	});
+	const opener = lines[start];
+	const depth = opener === undefined ? undefined : parseHeading(opener.trimmed)?.depth;
+	if (depth === undefined) return undefined;
+	const body: ScannedLine[] = [];
+	for (const line of lines.slice(start + 1)) {
+		const h = line.inFence ? undefined : parseHeading(line.trimmed);
+		if (h !== undefined && h.depth <= depth) break;
+		body.push(line);
+	}
+	return body;
+}
+
+/**
+ * A section's numbered `Tasks` list, read as its tasks (REQ-PS-21).
+ *
+ * Applies only when the section has a `Tasks` subheading whose body holds a
+ * numbered item and no checkbox; otherwise checkboxes are the tasks, as before.
+ * Only items at the shallowest indent count, so nested notes stay notes. The
+ * text is kept as written, markdown included.
+ *
+ * @param lines - A section body, from {@link scanLines}.
+ * @returns Todo tasks in document order, or `undefined` when the rule doesn't apply.
+ */
+export function numberedTasks(lines: readonly ScannedLine[]): Task[] | undefined {
+	const body = tasksHeadingBody(lines);
+	if (body === undefined) return undefined;
+	const open = body.filter((l) => !l.inFence);
+	if (open.some((l) => parseTaskLine(l.trimmed) !== undefined)) return undefined;
+	const items = open.flatMap((l) => {
+		const m = NUMBERED_ITEM_RE.exec(l.raw);
+		const indent = m?.[1];
+		const text = m?.[2];
+		return indent === undefined || text === undefined
+			? []
+			: [{ indent: indent.length, text: text.trim() }];
+	});
+	if (items.length === 0) return undefined;
+	const top = Math.min(...items.map((i) => i.indent));
+	return items
+		.filter((i) => i.indent === top)
+		.map((i) => ({ text: i.text, status: TaskStatus.TODO }));
+}
+
 /**
  * Parse an estimated-sessions declaration from a line.
  *

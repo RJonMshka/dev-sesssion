@@ -58,6 +58,8 @@ export interface StatusJson {
 		readonly in_progress: number;
 		readonly todo: number;
 		readonly percent_complete: number;
+		/** Each active-chunk task, status merged from SESSION_STATE.md (REQ-ORC-8). */
+		readonly items: readonly { readonly text: string; readonly status: string }[];
 	};
 	readonly files: {
 		readonly always_include: number;
@@ -245,6 +247,7 @@ export function buildStatusJson(
 			in_progress: taskCounts.inProgress,
 			todo: taskCounts.todo,
 			percent_complete: taskCounts.percentComplete,
+			items: chunk.tasks.map((t) => ({ text: t.text, status: t.status })),
 		},
 		files: {
 			always_include: alwaysInclude.length,

@@ -140,7 +140,10 @@ Output includes:
   "chunk_title": "Billing integration",
   "session_id": "chunk-3-billing",
   "last_updated": "2026-04-07",
-  "tasks": { "total": 11, "done": 6, "in_progress": 2, "todo": 3, "percent_complete": 55 },
+  "tasks": {
+    "total": 11, "done": 6, "in_progress": 2, "todo": 3, "percent_complete": 55,
+    "items": [{ "text": "Add the Stripe client", "status": "done" }, "…one per task, in plan order"]
+  },
   "files": { "always_include": 2, "indexed": 54, "context": 8 },
   "budget": {
     "total_tokens": 3840,

@@ -106,12 +106,14 @@ describe("plan dialects that previously yielded zero chunks", () => {
 			],
 			undefined,
 		]);
+		// The numbered work list is the tasks; the checkbox is a done criterion (REQ-PS-21).
 		expect(result.chunks[0]?.tasks.map((t) => t.text)).toEqual([
-			"Lighthouse perf ≥ 90 on empty shell",
+			"Scaffold `apps/shell` with Vite",
+			"`tsconfig.base.json` with strict mode",
 		]);
 	});
 
-	it("keeps a Phase plan's numbered steps in the chunk's brief (REQ-PCX-1)", () => {
+	it("keeps a Phase plan's numbered steps and done criteria in the chunk's brief (REQ-PCX-1, REQ-PS-22)", () => {
 		const content = [
 			"## Phase 1: Shell",
 			"**Goal**: a React shell.",
@@ -124,7 +126,13 @@ describe("plan dialects that previously yielded zero chunks", () => {
 		const { result } = parsePlan(content);
 
 		expect(result.chunks[0]?.brief).toBe(
-			["**Goal**: a React shell.", "### Tasks", "1. Scaffold `apps/shell` with Vite"].join("\n"),
+			[
+				"**Goal**: a React shell.",
+				"### Tasks",
+				"1. Scaffold `apps/shell` with Vite",
+				"### Definition of Done",
+				"- [ ] Lighthouse perf ≥ 90 on empty shell",
+			].join("\n"),
 		);
 	});
 

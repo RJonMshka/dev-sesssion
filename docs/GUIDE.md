@@ -174,7 +174,10 @@ two newest notes, yours ahead of any quoted from `CLAUDE.md`.
 
 `Plan:` points at the active chunk's plan file when its section in your plan
 has more than checkboxes — the goal, numbered steps and file list are kept
-there as its brief, while the checkboxes stay the tracked tasks. File lists name
+there as its brief, while the checkboxes stay the tracked tasks. One exception:
+a section whose `### Tasks` heading holds a numbered list and no checkbox
+tracks the numbered items as its tasks, and keeps its checkboxes (a
+`### Definition of Done`, say) in the brief as done criteria. File lists name
 every file that fits on the line (about 25) before ending in `+N more`.
 
 When the plan names files that do not exist yet — a phase that creates them —
@@ -408,6 +411,9 @@ dev-sesssion status --json | jq '.budget.over_budget'
 
 # How many tasks are done?
 dev-sesssion status --json | jq '.tasks.percent_complete'
+
+# Which ones are left?
+dev-sesssion status --json | jq -r '.tasks.items[] | select(.status != "done") | .text'
 ```
 
 `status`, `health`, `preview`, `lint-context`, `memory` and `plan check` all take `--json`.

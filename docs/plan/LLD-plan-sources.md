@@ -163,6 +163,32 @@ recognizes the noun "Chunk".
   [LLD-file-index.md](LLD-file-index.md): a `## Phase 0:` section was reported
   as "the heading declares no chunk number" when it declared 0.
 
+### Task source (`PS`, added 2026-10-27)
+
+A phase can carry two lists: a numbered `### Tasks` list of the work, and a
+`### Definition of Done` checklist of how to tell it is finished. `readBody`
+(`heading-source.ts:200-209`) tracks every checkbox in the section as a task
+and ignores numbered items, so the checklist becomes the session's tasks and
+the work list never does. On DevNexus Phase 2 (nine numbered tasks, four DoD
+checkboxes) the prompt's `Next` list reads "`turbo build … produces dist/`",
+"≥ 90% test coverage", and nothing an agent can tick after building the
+store. `extractBrief` (`brief.ts:77`) then strips the checkboxes, so the
+done criteria vanish from `PLAN_N.md` and its `### Definition of Done`
+heading is dropped as empty. Found by the agent-tier eval
+(LLD-agent-tier.md, handoff mode).
+
+- **REQ-PS-21** — Where a chunk section has a subheading named `Tasks` whose
+  own body holds at least one top-level numbered item and no checkbox, the
+  heading source shall take each top-level numbered item under it, in order,
+  as a todo task.
+- **REQ-PS-22** — While a chunk's tasks come from a numbered `Tasks` list
+  (REQ-PS-21), the heading source shall keep the section's checkboxes in its
+  brief and shall not track them as tasks.
+
+A `Tasks` subheading that holds a checkbox keeps today's behaviour, so every
+plan written in the documented `- [ ]` shape parses as before, including the
+live fixtures (`docs/archive/PLAN.md` puts its checkboxes under `### Tasks`).
+
 ---
 
 ## Design
@@ -336,6 +362,28 @@ apart. Renumbering was the actual cause of corrupted dependency graphs, and
 REQ-PS-6 removes it at the root; pruning would have destroyed correct data to
 paper over a bug that no longer exists.
 
+### Numbered task lists (REQ-PS-21, REQ-PS-22)
+
+`readBody` first looks for a numbered `Tasks` list, in a new
+`numberedTasks(section.bodyLines)` in `markdown-utils.ts`:
+
+1. Find the first non-fenced heading in the body whose text, trimmed, is
+   `Tasks` (case-insensitive). Its body runs to the next heading at the same
+   depth or shallower.
+2. If that body has a checkbox (`parseTaskLine`), return `undefined`: the
+   checkbox rule applies, unchanged.
+3. Otherwise collect non-fenced lines matching `^(\s*)\d+[.)]\s+(.+)$` whose
+   indent is the smallest seen among them. Each is a todo task, its text the
+   item as written (markdown kept, so `**Shared Store** (\`@preact/signals-core\`)`
+   stays byte-identical to the plan). Continuation lines and nested bullets
+   are not tasks; they stay in the brief, which already keeps numbered lists.
+4. None found: `undefined`.
+
+When it returns tasks, `readBody` skips checkbox lines, and `extractBrief`
+is called with `{ keepCheckboxes: true }`, so `### Definition of Done` and its
+items survive into `PLAN_N.md`'s brief. No schema changes: tasks are the same
+`Task` shape, and the brief is the same string.
+
 ### Detection heuristics
 
 | Source | Confidence |
@@ -373,6 +421,8 @@ API in `docs/API.md` — and becomes a thin delegate to `parsePlan(content).resu
 | REQ-PS-16, 17 | `plan-sources/registry.test.ts` → "registration" | unit |
 | all PS | `tests/plan-dialects.integration.test.ts` | integration |
 | REQ-PS-4, 6, 9 | `tests/e2e/split-plan.e2e.test.ts` | e2e |
+| REQ-PS-21, 22 | `plan-sources/heading-source.test.ts` → "numbered task lists": numbered `### Tasks` + `### Definition of Done` checkboxes → numbered items are the tasks, brief keeps the checkboxes; a `### Tasks` with a checkbox → checkboxes as before; nested numbered items are not tasks; a numbered list inside a fence is not | unit |
+| REQ-PS-21, 22 | `tests/e2e/task-status.e2e.test.ts` → "a numbered Tasks list": a phase plan shaped like DevNexus through the built `init` → `SESSION_STATE.md` lists the numbered items, `PLAN_1.md`'s brief keeps the Definition of Done checkbox. The live-fixture anchors (`plan-dialects`, `plan-check` integration) still pass unchanged | e2e |
 
 The integration test is the one that matters, on the same reasoning as
 `file-index-roundtrip`: it runs the four dialects that yield zero chunks today
