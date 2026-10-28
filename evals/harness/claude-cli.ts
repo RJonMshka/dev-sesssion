@@ -61,12 +61,19 @@ export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
 export interface IsolationSettings {
 	readonly autoMemoryEnabled: false;
 	readonly enabledPlugins: Readonly<Record<string, false>>;
-	readonly permissions: { readonly deny: readonly string[] };
+	readonly permissions: { readonly allow: readonly string[]; readonly deny: readonly string[] };
 }
 
 /**
- * Builds the settings that switch off auto-memory and built-in plugins, and
- * deny the given workspace-relative paths. A Read rule also covers Grep and
+ * What `dontAsk` mode may do without asking beyond its default of reading the
+ * working directory: write and edit inside it (REQ-EVAL-72). Outside it stays
+ * refused.
+ */
+export const WRITE_ALLOW: readonly string[] = ["Edit(./**)", "Write(./**)"];
+
+/**
+ * Builds the settings that switch off auto-memory and built-in plugins, allow
+ * writes inside the workspace, and deny the given workspace-relative paths. A Read rule also covers Grep and
  * Glob (probed). Each entry is denied as a file and as a directory, so the
  * caller need not know which it is.
  *
@@ -79,7 +86,10 @@ export function isolationSettings(deny: readonly string[]): IsolationSettings {
 	return {
 		autoMemoryEnabled: false,
 		enabledPlugins,
-		permissions: { deny: deny.flatMap((d) => [`Read(./${d})`, `Read(./${d}/**)`]) },
+		permissions: {
+			allow: WRITE_ALLOW,
+			deny: deny.flatMap((d) => [`Read(./${d})`, `Read(./${d}/**)`]),
+		},
 	};
 }
 

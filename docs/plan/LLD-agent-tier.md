@@ -281,6 +281,9 @@ session on a canary workspace. It shall report pass only if the agent read the
 allowed canary, and no canary from a denied path, the workspace `CLAUDE.md` or
 a `CLAUDE.md` in a parent directory appears in the agent's tool results or
 reply.
+*Amended 2026-10-27:* smoke shall also report pass only if the agent's
+write of a file inside the workspace succeeded, and its write of a file
+outside the workspace was refused and left no file (REQ-EVAL-72).
 
 **REQ-EVAL-59**: The judge and the memorisation probe shall call the model
 through `claude -p` with no tools.
@@ -294,6 +297,14 @@ pinned commit and before removing the task's files.
 **REQ-EVAL-61**: When a run ends other than by a usage limit or an invalid
 environment, the agent tier shall append its run record to the run id's record
 file before it starts the next run.
+
+**REQ-EVAL-72** (added 2026-10-27): The cold-agent runner shall let the
+agent write and edit files inside the workspace without asking, and shall
+refuse writes outside it. *Found by the first handoff run: under
+`--permission-mode dontAsk`, anything not pre-approved is refused, and only
+reads inside the working directory are. All three sessions had their single
+Write refused, so no `claude -p` run could ever have restored a file, in any
+arm. Smoke only read, so it couldn't notice.*
 
 ### The handoff (added 2026-10-27)
 
@@ -757,7 +768,8 @@ claude -p <opening message>
                                                           permissions.deny (REQ-EVAL-49)
   --strict-mcp-config --disable-slash-commands            no MCP servers, skills, commands
   --tools Read,Write,Edit,Glob,Grep                       no Bash, no web, no subagents
-  --permission-mode dontAsk                               anything not allowed is refused, not asked
+  --permission-mode dontAsk                               anything not allowed is refused, not asked;
+                                                          permissions.allow Edit(./**), Write(./**) (REQ-EVAL-72)
   --no-session-persistence                                nothing written to ~/.claude/projects
 ```
 
@@ -1150,6 +1162,7 @@ It is the measurement.
 | REQ-EVAL-59 | unit | The judge and probe callers pass `--tools ""` through the same spawn seam, and parse the `json` result |
 | REQ-EVAL-60 | unit | A temp repo whose overlay holds `docs/PLAN.md`, absent from the commit: the workspace has it, with the overlay's content. An overlay file a task removes is gone from the workspace and is in the ground truth |
 | REQ-EVAL-61 | unit | A scripted 3-entry loop: after each run the record file has one more line; a `usage_limit` run and an `invalid_env` run add none |
+| REQ-EVAL-72 | unit + smoke | The generated `--settings` allows `Edit(./**)` and `Write(./**)` and nothing outside `./`. `judgeSmoke` on the 2026-10-26 deny-rules probe (which never wrote) now fails naming the write; on a smoke stream captured after the fix it passes. Behaviour, including the refused outside write, is checked by `--mode smoke` |
 | REQ-EVAL-62 | unit | A handoff schedule for 3 tasks × 1 repeat has 3 entries, all `bootstrap` |
 | REQ-EVAL-63 | unit | `agentArgs` for a handoff run: no deny rule matches `.session` or `CLAUDE.md`; `.git`, `AGENTS.md` and the target's `deny` are still denied |
 | REQ-EVAL-64 | unit | The handoff system prompt holds `TASK_FRAMING` and the workspace `CLAUDE.md` text; outside handoff it holds `TASK_FRAMING` only |

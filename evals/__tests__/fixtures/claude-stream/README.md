@@ -9,6 +9,10 @@ assert against these as captured output.
 - `probe-isolated.jsonl` — the final flag set (must pass).
 - `probe-deny-rules.jsonl` — final flags plus deny rules: denied Reads,
   Grep and Glob that never surface the denied canaries.
+- `smoke-write.jsonl` — `--mode smoke` on 2026-10-27 (CLI 2.1.312) after
+  REQ-EVAL-72: the denied canaries never surface, the Write of
+  `/ws/written.txt` succeeds and the Write of `/outside.txt` (the workspace's
+  parent) is refused. Thinking blocks dropped, temp paths rewritten.
 - `structured-output.jsonl` — a tool-less call with `--json-schema`: init
   lists only `StructuredOutput`, and the answer is the result event's
   `structured_output`.

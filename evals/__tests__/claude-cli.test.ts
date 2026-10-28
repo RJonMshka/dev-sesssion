@@ -162,6 +162,11 @@ describe("isolationSettings (REQ-EVAL-49)", () => {
 		expect(s.autoMemoryEnabled).toBe(false);
 	});
 
+	it("lets the agent write and edit inside the workspace only (REQ-EVAL-72)", () => {
+		const s = isolationSettings([]);
+		expect(s.permissions.allow).toEqual(["Edit(./**)", "Write(./**)"]);
+	});
+
 	it("disables every built-in plugin the probes saw load (REQ-EVAL-48)", () => {
 		const seen = (initOf("probe-memory-on-plugins-on.jsonl") as { plugins: { source: string }[] })
 			.plugins;
