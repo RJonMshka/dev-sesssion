@@ -30,11 +30,15 @@ export const AGENT_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", 
 /** The only variables the agent's process inherits (REQ-EVAL-47). */
 const ENV_ALLOWLIST = ["HOME", "USER", "PATH"] as const;
 
-/** Built-in plugins the 2026-10-26 probe saw load by default. One reads AGENTS.md. */
+/**
+ * Built-in plugins the probes saw load by default. One reads AGENTS.md.
+ * CLI 2.1.317 added `cc-plugin-privacy`; smoke fails until a new one is listed.
+ */
 const BUILTIN_PLUGINS = [
 	"cc-plugin-agents-md@builtin",
 	"cc-plugin-telemetry@builtin",
 	"cc-plugin-plugin-authoring@builtin",
+	"cc-plugin-privacy@builtin",
 ];
 
 /** The tool `--json-schema` adds to carry the answer. */

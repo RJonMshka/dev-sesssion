@@ -167,9 +167,11 @@ describe("isolationSettings (REQ-EVAL-49)", () => {
 		expect(s.permissions.allow).toEqual(["Edit(./**)", "Write(./**)"]);
 	});
 
-	it("disables every built-in plugin the probes saw load (REQ-EVAL-48)", () => {
-		const seen = (initOf("probe-memory-on-plugins-on.jsonl") as { plugins: { source: string }[] })
-			.plugins;
+	it.each([
+		"probe-memory-on-plugins-on.jsonl",
+		"probe-2.1.317-plugins-on.jsonl",
+	])("disables every built-in plugin %s saw load (REQ-EVAL-48)", (fixture) => {
+		const seen = (initOf(fixture) as { plugins: { source: string }[] }).plugins;
 		const s = isolationSettings([]);
 		for (const p of seen) expect(s.enabledPlugins[p.source]).toBe(false);
 	});

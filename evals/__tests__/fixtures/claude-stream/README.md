@@ -6,6 +6,9 @@ assert against these as captured output.
 
 - `probe-memory-on-plugins-on.jsonl` — before `--settings`: init has an
   auto-memory path and three built-in plugins (must be refused).
+- `probe-2.1.317-plugins-on.jsonl` — init event only, CLI 2.1.317 on
+  2026-11-03 with no `--settings`: four built-in plugins, `cc-plugin-privacy`
+  new since 2.1.311. Session ids zeroed.
 - `probe-isolated.jsonl` — the final flag set (must pass).
 - `probe-deny-rules.jsonl` — final flags plus deny rules: denied Reads,
   Grep and Glob that never surface the denied canaries.
