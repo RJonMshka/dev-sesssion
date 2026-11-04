@@ -1,6 +1,6 @@
 /**
  * The handoff check: one session does one task and leaves `.session/` right
- * for the next (LLD-agent-tier.md, REQ-EVAL-62..71).
+ * for the next (LLD-agent-tier.md, REQ-EVAL-62..71, 73, 74).
  *
  * The CLI is this repository's build (`packages/cli/dist/index.cjs`), run as
  * a black box, so every prompt, index and status line is real generator
@@ -23,7 +23,13 @@ import {
 	unindexedFiles,
 } from "../checks/handoff.js";
 import type { ColdAgentOptions, ColdAgentRun } from "../harness/cold-agent.js";
-import { AGENT_DENIED, coldAgentArgs, TASK_FRAMING } from "../harness/cold-agent.js";
+import {
+	AGENT_DENIED,
+	AGENT_TOOLS_HANDOFF,
+	coldAgentArgs,
+	runColdAgentTrace,
+	TASK_FRAMING,
+} from "../harness/cold-agent.js";
 import { buildSchedule } from "../harness/schedule.js";
 import { parseTasksFile } from "../harness/target-file.js";
 import { type CliRunner, runHandoffArm } from "../harness/task-run.js";
@@ -212,6 +218,56 @@ describe("the handoff agent's access (REQ-EVAL-63, REQ-EVAL-64)", () => {
 		expect(sys).toContain(TASK_FRAMING);
 		expect(sys).toContain("# Rules\nUpdate state.");
 		expect(systemOf(coldAgentArgs(base, "# Rules"))).toBe(TASK_FRAMING);
+	});
+});
+
+describe("the handoff shell (REQ-EVAL-73, REQ-EVAL-74)", () => {
+	const base = { workspaceDir: "/w", task: "t", bootstrap: "p" };
+	const at = (args: readonly string[], flag: string): string => args[args.indexOf(flag) + 1] ?? "";
+	const allowOf = (args: readonly string[]): string[] =>
+		(JSON.parse(at(args, "--settings")) as { permissions: { allow: string[] } }).permissions.allow;
+
+	it("gives a handoff agent Bash and the CLI allow rules, and no other agent either (REQ-EVAL-73)", () => {
+		const h = coldAgentArgs({ ...base, handoff: true }, null);
+		expect(at(h, "--tools")).toBe(AGENT_TOOLS_HANDOFF.join(","));
+		expect(AGENT_TOOLS_HANDOFF).toContain("Bash");
+		expect(allowOf(h)).toContain("Bash(npx dev-sesssion:*)");
+		const plain = coldAgentArgs(base, null);
+		expect(at(plain, "--tools")).not.toContain("Bash");
+		expect(allowOf(plain).some((r) => r.startsWith("Bash"))).toBe(false);
+	});
+
+	it("refuses to start a handoff agent without the CLI under test on its PATH (REQ-EVAL-74)", async () => {
+		await expect(runColdAgentTrace({ ...base, handoff: true })).rejects.toThrow(/PATH/);
+	});
+
+	it("hands the installed CLI's shell to the handoff agent (REQ-EVAL-74)", async () => {
+		const shell = { binDir: "/cli/bin", prefix: "/cli" };
+		let seen: unknown;
+		await runHandoffArm({
+			cli: { ...builtCli, shell },
+			target,
+			task: TASK,
+			gatesDir: null,
+			overlayDir: null,
+			depsDir: null,
+			agent: (o) => {
+				seen = o.shell;
+				return scripted(() => [])(o);
+			},
+		});
+		expect(seen).toEqual(shell);
+	});
+
+	it("passes an agent that restores the file and ticks it with `task done` (REQ-EVAL-73)", async () => {
+		const r = await run(async (o) => {
+			write(o.workspaceDir, "src/add.mjs", ADD);
+			const done = await builtCli.run(["task", "done", "1"], o.workspaceDir);
+			if (done.exitCode !== 0) throw new Error(`task done failed: ${done.stderr}`);
+			return scripted(() => ["src/add.mjs"])(o);
+		});
+		expect(r.handoff.failed).toEqual([]);
+		expect(r.handoff.passed).toBe(true);
 	});
 });
 

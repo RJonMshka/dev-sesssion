@@ -17,7 +17,9 @@ import * as path from "node:path";
 import {
 	AGENT_MODEL,
 	AGENT_TOOLS,
+	type AgentShell,
 	agentArgs,
+	CLI_SHELL_ALLOW,
 	type ClaudeRun,
 	runClaude,
 	type Spawn,
@@ -97,6 +99,12 @@ export async function listFiles(workspaceDir: string): Promise<string[]> {
  */
 export const HANDOFF_ALLOWED: readonly string[] = [".session", "CLAUDE.md"];
 
+/**
+ * A handoff agent's tools: the file tools plus Bash, for the CLI loop its
+ * instructions describe (REQ-EVAL-73). No other mode gets a shell.
+ */
+export const AGENT_TOOLS_HANDOFF: readonly string[] = [...AGENT_TOOLS, "Bash"];
+
 /** Shared instruction, appended to Claude Code's own system prompt — identical across arms. */
 export const TASK_FRAMING = [
 	"You are working in an existing TypeScript project.",
@@ -150,6 +158,8 @@ export interface ColdAgentOptions {
 	 * the system prompt (REQ-EVAL-63, -64). Bootstrap only.
 	 */
 	readonly handoff?: boolean;
+	/** The CLI under test, put on a handoff agent's PATH (REQ-EVAL-74). Required in handoff. */
+	readonly shell?: AgentShell;
 }
 
 /**
@@ -176,8 +186,9 @@ export function coldAgentArgs(opts: ColdAgentOptions, claudeMd: string | null): 
 	const fixed = handoff ? AGENT_DENIED.filter((d) => !HANDOFF_ALLOWED.includes(d)) : AGENT_DENIED;
 	return agentArgs({
 		prompt: openingMessage(opts.task, opts.bootstrap),
-		tools: AGENT_TOOLS,
+		tools: handoff ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS,
 		deny: [...fixed, ...(opts.deny ?? [])],
+		...(handoff ? { allow: CLI_SHELL_ALLOW } : {}),
 		appendSystemPrompt: handoff ? handoffSystemPrompt(claudeMd) : TASK_FRAMING,
 	});
 }
@@ -187,18 +198,23 @@ export function coldAgentArgs(opts: ColdAgentOptions, claudeMd: string | null): 
  *
  * @param opts - See {@link ColdAgentOptions}.
  * @returns The trace and why the session ended.
+ * @throws {Error} If a handoff run has no CLI for its shell: `npx` would
+ *   otherwise run the published release (REQ-EVAL-74).
  */
 export async function runColdAgentTrace(opts: ColdAgentOptions): Promise<ClaudeRun> {
-	const claudeMd =
-		opts.handoff === true
-			? await fs.readFile(path.join(opts.workspaceDir, "CLAUDE.md"), "utf8").catch(() => null)
-			: null;
+	const handoff = opts.handoff === true;
+	if (handoff && opts.shell === undefined)
+		throw new Error("a handoff agent needs the CLI under test on its PATH (shell)");
+	const claudeMd = handoff
+		? await fs.readFile(path.join(opts.workspaceDir, "CLAUDE.md"), "utf8").catch(() => null)
+		: null;
 	const args = coldAgentArgs(opts, claudeMd);
 	return await runClaude({
 		cwd: opts.workspaceDir,
 		args,
-		expected: { model: AGENT_MODEL, tools: AGENT_TOOLS },
+		expected: { model: AGENT_MODEL, tools: handoff ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS },
 		maxTurns: opts.maxTurns ?? MAX_TURNS,
+		...(opts.shell === undefined ? {} : { shell: opts.shell }),
 		...(opts.spawn === undefined ? {} : { spawn: opts.spawn }),
 	});
 }

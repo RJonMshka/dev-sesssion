@@ -348,6 +348,52 @@ its gate passes, both CLI commands exit 0, the `stateTask` is ticked, no other
 task changed, no written file is unindexed, and the prompt no longer shows the
 `stateTask` as pending. It shall name each check that failed.
 
+### The handoff shell (added 2026-11-04)
+
+*Found by handoff-4 (3.1.0): no agent ticked its task. 3.1.0's agent
+instructions (REQ-PLA, `sessionLoopLines`) say to run `npx dev-sesssion task
+done` and `update --yes`, and never to edit `.session/` by hand; with no shell,
+all three agents took the instructions' fallback and left `.session/` alone.
+The handoff check was measuring a loop the agent could not run.*
+
+**REQ-EVAL-73**: While in handoff mode, the cold-agent runner shall give the
+agent the Bash tool and shall let it run `dev-sesssion` and `npx dev-sesssion`
+with any arguments without asking. Every other mode shall keep file tools only.
+
+*Probed 2026-11-04 (CLI 2.1.318, `dontAsk`, fixture
+`probe-2.1.318-handoff-shell.jsonl`): both CLI forms ran; `node -e`, `cat` of a
+denied file, and `dev-sesssion … && cat <denied>` were refused. But Claude
+Code runs commands it judges read-only without an allow rule, and a recursive
+one ignores the Read deny rules: `grep -r canary .` printed a denied file and
+`.git/config`, `find .` listed them, `git log` ran. So a shell is **not**
+isolation-safe, which is why the pilot's arms never get one. Handoff tolerates
+it because no denied path there holds an answer: the gate is planted after the
+agent stops, and the workspace is committed after the task's files are
+removed, so neither the tree nor `.git` has the solution. Handoff's denies keep
+the environment clean; they don't keep a secret.*
+
+**REQ-EVAL-74**: While in handoff mode, `dev-sesssion` and `npx dev-sesssion`
+in the agent's shell shall run the CLI build under evaluation, and shall never
+fetch a package from the registry. *Probed 2026-11-04: `npx` ignores `PATH`
+and installs the published release; it does use a package installed with
+`npm install -g --prefix P` when `NPM_CONFIG_PREFIX=P`.*
+
+**REQ-EVAL-75**: Each tool event in a trace shall carry the shell command when
+the tool is Bash, so a record shows which CLI commands the agent ran.
+
+**REQ-EVAL-76**: Where no `--run-id` is given, the agent tier shall resume the
+highest-numbered `<phase>-<n>` run if its meta matches this invocation and it
+has entries pending, and shall otherwise start `<phase>-<n+1>` (`<phase>-1`
+when there is none). A pause message shall name the run id to resume with.
+*Found 2026-11-04: the default was `<phase>-<seed>`, so every run after the
+first collided with `handoff-1` and was refused.*
+
+**REQ-EVAL-58** is amended (2026-11-04): smoke shall also run a session with
+the handoff shell over a stand-in CLI, and report pass only if both
+`dev-sesssion` and `npx dev-sesssion` reached the stand-in, a `node` command
+that writes a file was refused and left no file, and `cat` of a denied file
+was refused and its canary never appears.
+
 ---
 
 ## Design
@@ -770,6 +816,9 @@ claude -p <opening message>
   --tools Read,Write,Edit,Glob,Grep                       no Bash, no web, no subagents
   --permission-mode dontAsk                               anything not allowed is refused, not asked;
                                                           permissions.allow Edit(./**), Write(./**) (REQ-EVAL-72)
+                                                          handoff only: + Bash, allow Bash(dev-sesssion:*),
+                                                          Bash(npx dev-sesssion:*); PATH and NPM_CONFIG_PREFIX
+                                                          point at the build under test (REQ-EVAL-73, -74)
   --no-session-persistence                                nothing written to ~/.claude/projects
 ```
 
@@ -1167,6 +1216,10 @@ It is the measurement.
 | REQ-EVAL-63 | unit | `agentArgs` for a handoff run: no deny rule matches `.session` or `CLAUDE.md`; `.git`, `AGENTS.md` and the target's `deny` are still denied |
 | REQ-EVAL-64 | unit | The handoff system prompt holds `TASK_FRAMING` and the workspace `CLAUDE.md` text; outside handoff it holds `TASK_FRAMING` only |
 | REQ-EVAL-65 | unit | A task with no `stateTask` → invalid, agent stub never called; a `stateTask` absent from `status --json` after a real `init` on a fixture → invalid |
+| REQ-EVAL-73 | unit + smoke | Handoff `agentArgs`: tools include Bash, `permissions.allow` holds exactly the write rules plus `Bash(dev-sesssion:*)` and `Bash(npx dev-sesssion:*)`; outside handoff no Bash and no Bash rule. `StreamTrace` over the 2.1.318 probe: both CLI calls ok, `cat secret.txt` and the `&&` form refused. Live behaviour is re-checked by `--mode smoke` |
+| REQ-EVAL-74 | unit + smoke | `childEnv` with a shell puts its `bin` first on `PATH`, sets `NPM_CONFIG_PREFIX` and `NPM_CONFIG_OFFLINE=true`; without one, the allowlist only. Smoke's stand-in CLI is reached through `npx` |
+| REQ-EVAL-75 | unit | A Bash tool_use event in a stream → the event's `command` is the input command; a Read event has none |
+| REQ-EVAL-76 | unit | No runs → `handoff-1`. `handoff-1..4` all complete → `handoff-5`. `handoff-4` matching and pending → `handoff-4`. `handoff-4` pending but a different `cliVersion` → `handoff-5` |
 | REQ-EVAL-66..71 | unit | Scripted agent over a real `init` of a fixture plan (built CLI): (a) writes the file and ticks the task in `SESSION_STATE.md` → every check passes; (b) writes the file only → `ticked` fails; (c) ticks two tasks → `otherChanged` names the second; (d) ticks the wrong task → `ticked` false, `otherChanged` names it; (e) writes an extra file → `update` indexes it through the workspace's git. Watch it fail: count any `done` task as `ticked` and (d) must go red; drop `commitWorkspace` and (a) and (e) must go red |
 | — | eval (paid, manual) | `--mode handoff --target` on DevNexus, 3 tasks × 1, after `--mode check` and `--mode smoke` pass |
 | — | eval (paid, manual) | `--mode calibrate`, then a committed pre-registration, then `--mode measure --tag <run-id>`. Results go into `EVAL_REPORT.md` as aggregate numbers only, without target file names |

@@ -32,8 +32,9 @@ import {
 	runTaskGate,
 } from "./target-workspace.js";
 
-/** The part of an installed CLI a task run uses. */
-export type CliRunner = Pick<InstalledCli, "run" | "version">;
+/** The part of an installed CLI a task run uses; `shell` reaches a handoff agent. */
+export type CliRunner = Pick<InstalledCli, "run" | "version"> &
+	Partial<Pick<InstalledCli, "shell">>;
 
 /** Runs the agent. `runColdAgent` in real runs; a scripted writer in tests. */
 export type AgentRunner = (opts: ColdAgentOptions) => Promise<ColdAgentRun>;
@@ -213,6 +214,7 @@ export async function runHandoffArm(
 			bootstrap: prompt,
 			deny: opts.target.deny ?? [],
 			handoff: true,
+			...(cli.shell === undefined ? {} : { shell: cli.shell }),
 		});
 		const update = await cli.run(["--yes", "--adapter", "claude", "update"], ws.dir);
 		const after = await statusItems(cli, ws.dir);

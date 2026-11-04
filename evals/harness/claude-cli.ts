@@ -27,6 +27,24 @@ export const AGENT_EFFORT = "high";
 /** File tools only. No Bash: a shell would read the denied paths in both arms. */
 export const AGENT_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", "Grep"];
 
+/**
+ * Shell rules a handoff agent gets (REQ-EVAL-73): the CLI, run either way the
+ * agent instructions write it. Nothing else is allowed; see the LLD for what
+ * Claude Code still runs without a rule.
+ */
+export const CLI_SHELL_ALLOW: readonly string[] = [
+	"Bash(dev-sesssion:*)",
+	"Bash(npx dev-sesssion:*)",
+];
+
+/** Where the CLI under test is installed, for a handoff agent's shell (REQ-EVAL-74). */
+export interface AgentShell {
+	/** Holds the `dev-sesssion` binary; goes first on `PATH`. */
+	readonly binDir: string;
+	/** The `npm -g` prefix it was installed into; `npx` looks there. */
+	readonly prefix: string;
+}
+
 /** The only variables the agent's process inherits (REQ-EVAL-47). */
 const ENV_ALLOWLIST = ["HOME", "USER", "PATH"] as const;
 
@@ -48,9 +66,12 @@ const STRUCTURED_OUTPUT_TOOL = "StructuredOutput";
  * Builds the agent's environment from an allowlist.
  *
  * @param parent - The calling process's environment.
+ * @param shell - The CLI under test, for a handoff agent: its `bin` goes
+ *   first on `PATH`, and `npx` resolves it from its prefix and never fetches
+ *   (REQ-EVAL-74).
  * @returns HOME, USER and PATH when set, plus a fixed locale and terminal.
  */
-export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
+export function childEnv(parent: NodeJS.ProcessEnv, shell?: AgentShell): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const k of ENV_ALLOWLIST) {
 		const v = parent[k];
@@ -58,6 +79,12 @@ export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
 	}
 	env.LANG = "en_US.UTF-8";
 	env.TERM = "dumb";
+	if (shell !== undefined) {
+		env.PATH =
+			env.PATH === undefined ? shell.binDir : `${shell.binDir}${path.delimiter}${env.PATH}`;
+		env.NPM_CONFIG_PREFIX = shell.prefix;
+		env.NPM_CONFIG_OFFLINE = "true";
+	}
 	return env;
 }
 
@@ -82,16 +109,20 @@ export const WRITE_ALLOW: readonly string[] = ["Edit(./**)", "Write(./**)"];
  * caller need not know which it is.
  *
  * @param deny - Workspace-relative paths, e.g. `.session`, `CLAUDE.md`.
+ * @param allow - Rules allowed on top of the workspace writes, e.g. {@link CLI_SHELL_ALLOW}.
  * @returns The settings object.
  */
-export function isolationSettings(deny: readonly string[]): IsolationSettings {
+export function isolationSettings(
+	deny: readonly string[],
+	allow: readonly string[] = [],
+): IsolationSettings {
 	const enabledPlugins: Record<string, false> = {};
 	for (const p of BUILTIN_PLUGINS) enabledPlugins[p] = false;
 	return {
 		autoMemoryEnabled: false,
 		enabledPlugins,
 		permissions: {
-			allow: WRITE_ALLOW,
+			allow: [...WRITE_ALLOW, ...allow],
 			deny: deny.flatMap((d) => [`Read(./${d})`, `Read(./${d}/**)`]),
 		},
 	};
@@ -100,13 +131,14 @@ export function isolationSettings(deny: readonly string[]): IsolationSettings {
 /**
  * Builds the argv for one headless `claude -p` session.
  *
- * @param opts - Opening message, tools, denied paths, and optional extras.
+ * @param opts - Opening message, tools, denied and extra allowed rules, and optional extras.
  * @returns Arguments for the `claude` binary.
  */
 export function agentArgs(opts: {
 	readonly prompt: string;
 	readonly tools: readonly string[];
 	readonly deny: readonly string[];
+	readonly allow?: readonly string[];
 	readonly appendSystemPrompt?: string;
 	readonly systemPrompt?: string;
 	readonly jsonSchema?: object;
@@ -124,7 +156,7 @@ export function agentArgs(opts: {
 		"--setting-sources",
 		"",
 		"--settings",
-		JSON.stringify(isolationSettings(opts.deny)),
+		JSON.stringify(isolationSettings(opts.deny, opts.allow)),
 		"--strict-mcp-config",
 		"--disable-slash-commands",
 		"--tools",
@@ -191,6 +223,8 @@ export interface ToolEvent {
 	readonly path: string | null;
 	readonly ok: boolean;
 	readonly outside: boolean;
+	/** The command, when the tool is Bash (REQ-EVAL-75). */
+	readonly command?: string;
 }
 
 /** Token usage, split so cached input is never lost (REQ-EVAL-32). */
@@ -258,6 +292,7 @@ export class StreamTrace {
 		path: string | null;
 		ok: boolean;
 		outside: boolean;
+		command?: string;
 	}[] = [];
 	readonly #pending = new Map<string, number>();
 	readonly #messageUsage = new Map<string, Usage>();
@@ -303,7 +338,8 @@ export class StreamTrace {
 			const input = asRecord(b.input);
 			const raw = input.file_path ?? input.path ?? null;
 			this.#pending.set(String(b.id), this.#events.length);
-			this.#events.push({ turn, tool: String(b.name), ...this.#place(raw), ok: false });
+			const command = typeof input.command === "string" ? { command: input.command } : {};
+			this.#events.push({ turn, tool: String(b.name), ...this.#place(raw), ok: false, ...command });
 		}
 	}
 
@@ -530,7 +566,8 @@ function finalReason(trace: StreamTrace, stderr: string): Stop {
  * Runs one `claude -p` session to its end, or stops it early on a bad init
  * (REQ-EVAL-48), the turn cap (REQ-EVAL-50), or a usage limit (REQ-EVAL-53).
  *
- * @param opts - Workspace, argv, expected init, turn cap, parent env and spawn seam.
+ * @param opts - Workspace, argv, expected init, turn cap, parent env, the
+ *   handoff shell's CLI, and spawn seam.
  * @returns The trace and why the session ended.
  */
 export async function runClaude(opts: {
@@ -539,11 +576,12 @@ export async function runClaude(opts: {
 	readonly expected: InitExpectation;
 	readonly maxTurns: number;
 	readonly env?: NodeJS.ProcessEnv;
+	readonly shell?: AgentShell;
 	readonly spawn?: Spawn;
 }): Promise<ClaudeRun> {
 	const proc = (opts.spawn ?? realSpawn)("claude", opts.args, {
 		cwd: opts.cwd,
-		env: childEnv(opts.env ?? process.env),
+		env: childEnv(opts.env ?? process.env, opts.shell),
 	});
 	// The CLI reports real paths; a temp dir on macOS sits behind /var -> /private/var.
 	const root = await fs.realpath(opts.cwd).catch(() => opts.cwd);

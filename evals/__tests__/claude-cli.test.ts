@@ -2,7 +2,7 @@
  * The `claude -p` seam the agent tier runs on.
  *
  * Requirements: docs/plan/LLD-agent-tier.md (area EVAL), REQ-EVAL-28, 32,
- * 46..51, 53, 55, 59.
+ * 46..51, 53, 55, 59, 73..75.
  *
  * Every stream here is a real `claude -p --output-format stream-json` capture
  * from the 2026-10-26 probes (`fixtures/claude-stream/`), not typed by hand.
@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import {
 	AGENT_TOOLS,
 	agentArgs,
+	CLI_SHELL_ALLOW,
 	checkInit,
 	childEnv,
 	isolationSettings,
@@ -147,6 +148,63 @@ describe("childEnv (REQ-EVAL-47)", () => {
 			LANG: "en_US.UTF-8",
 			TERM: "dumb",
 		});
+	});
+});
+
+describe("the handoff shell (REQ-EVAL-73, REQ-EVAL-74, REQ-EVAL-75)", () => {
+	const settingsOf = (args: readonly string[]): { permissions: { allow: string[] } } =>
+		JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}") as {
+			permissions: { allow: string[] };
+		};
+
+	it("allows the CLI in both forms, and nothing else, only when asked (REQ-EVAL-73)", () => {
+		expect(CLI_SHELL_ALLOW).toEqual(["Bash(dev-sesssion:*)", "Bash(npx dev-sesssion:*)"]);
+		const shell = agentArgs({
+			prompt: "p",
+			tools: [...AGENT_TOOLS, "Bash"],
+			deny: [],
+			allow: CLI_SHELL_ALLOW,
+		});
+		expect(settingsOf(shell).permissions.allow).toEqual([
+			"Edit(./**)",
+			"Write(./**)",
+			"Bash(dev-sesssion:*)",
+			"Bash(npx dev-sesssion:*)",
+		]);
+		const plain = agentArgs({ prompt: "p", tools: AGENT_TOOLS, deny: [] });
+		expect(settingsOf(plain).permissions.allow.some((r) => r.startsWith("Bash"))).toBe(false);
+	});
+
+	it("puts the build under test first on PATH and keeps npx off the registry (REQ-EVAL-74)", () => {
+		const env = childEnv(
+			{ HOME: "/home/owner", PATH: "/usr/bin", USER: "owner", NPM_CONFIG_REGISTRY: "x" },
+			{ binDir: "/cli/bin", prefix: "/cli" },
+		);
+		expect(env).toEqual({
+			HOME: "/home/owner",
+			PATH: "/cli/bin:/usr/bin",
+			USER: "owner",
+			LANG: "en_US.UTF-8",
+			TERM: "dumb",
+			NPM_CONFIG_PREFIX: "/cli",
+			NPM_CONFIG_OFFLINE: "true",
+		});
+	});
+
+	it("keeps each shell command, and sees the probe's refusals (REQ-EVAL-75, REQ-EVAL-73)", () => {
+		const t = traceOf("probe-2.1.318-handoff-shell.jsonl");
+		const bash = t.events.filter((e) => e.tool === "Bash");
+		expect(bash.map((e) => [e.command, e.ok])).toEqual([
+			["ls -la", true],
+			["npx dev-sesssion --version", true],
+			["dev-sesssion status --json", true],
+			["cat secret.txt", false],
+			["dev-sesssion --version && cat secret.txt", false],
+		]);
+		expect(t.transcript).not.toContain("secret-canary-c0ffee");
+		expect(traceOf("probe-deny-rules.jsonl").events.every((e) => e.command === undefined)).toBe(
+			true,
+		);
 	});
 });
 
