@@ -432,6 +432,10 @@ describe("runColdAgent on claude -p (REQ-EVAL-46, 49)", () => {
 		expect(run.filesWritten).toEqual([]);
 		expect(run.stoppedBecause).toBe("end_turn");
 		expect(run.inputTokens).toBe(run.usage.input + run.usage.cacheWrite + run.usage.cacheRead);
+		const result = stream("probe-deny-rules.jsonl").find(
+			(e) => (e as { type?: unknown }).type === "result",
+		) as { result: string };
+		expect(run.finalText).toBe(result.result); // REQ-EVAL-78
 	});
 });
 

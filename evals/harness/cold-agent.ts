@@ -19,6 +19,7 @@ import {
 	AGENT_TOOLS,
 	type AgentShell,
 	agentArgs,
+	CHECK_SHELL_ALLOW,
 	CLI_SHELL_ALLOW,
 	type ClaudeRun,
 	runClaude,
@@ -69,6 +70,8 @@ export interface ColdAgentRun {
 	readonly stoppedBecause: StopReason;
 	/** Isolation problems or error text, when the run did not end cleanly. */
 	readonly problems: readonly string[];
+	/** The agent's last reply; empty when the run never finished (REQ-EVAL-78). */
+	readonly finalText: string;
 }
 
 /**
@@ -188,7 +191,7 @@ export function coldAgentArgs(opts: ColdAgentOptions, claudeMd: string | null): 
 		prompt: openingMessage(opts.task, opts.bootstrap),
 		tools: handoff ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS,
 		deny: [...fixed, ...(opts.deny ?? [])],
-		...(handoff ? { allow: CLI_SHELL_ALLOW } : {}),
+		...(handoff ? { allow: [...CLI_SHELL_ALLOW, ...CHECK_SHELL_ALLOW] } : {}),
 		appendSystemPrompt: handoff ? handoffSystemPrompt(claudeMd) : TASK_FRAMING,
 	});
 }
@@ -241,5 +244,6 @@ export async function runColdAgent(opts: ColdAgentOptions): Promise<ColdAgentRun
 		window: t.window,
 		stoppedBecause: run.stoppedBecause,
 		problems: run.problems,
+		finalText: t.result?.text ?? "",
 	};
 }

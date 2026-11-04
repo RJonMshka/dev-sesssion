@@ -247,6 +247,9 @@ export async function runHandoffArm(
 	}
 }
 
+/** Characters of the agent's final reply kept in a record (REQ-EVAL-78). */
+const FINAL_TEXT_CHARS = 2000;
+
 /** Characters of gate output kept in a record. */
 const GATE_TAIL_CHARS = 500;
 
@@ -293,6 +296,7 @@ export function taskRecord(opts: {
 		tampered: opts.result.tampered,
 		gatePassed: gate.passed,
 		gateTail: gate.output.slice(-GATE_TAIL_CHARS),
+		finalText: agent.finalText.slice(-FINAL_TEXT_CHARS),
 		...("handoff" in opts.result ? { handoff: opts.result.handoff } : {}),
 	};
 }

@@ -388,6 +388,20 @@ when there is none). A pause message shall name the run id to resume with.
 *Found 2026-11-04: the default was `<phase>-<seed>`, so every run after the
 first collided with `handoff-1` and was refused.*
 
+**REQ-EVAL-77** (added 2026-11-04, after handoff-5): While in handoff mode,
+the cold-agent runner shall also let the agent run the TypeScript checks a
+real session would, `tsc` and `vitest`, through `npx`, `pnpm`, `pnpm exec` or
+`node_modules/.bin`, without asking. *In handoff-5 the two agents that never
+ran `task done` had each just had `tsc` refused; store, which had no check
+refused, ran it. A refused check is plausibly read as "I cannot run
+commands", the instructions' fallback. Real sessions can type-check and test,
+so handoff should too. The gate is planted after the agent stops, so a test
+run can't reach it.*
+
+**REQ-EVAL-78** (added 2026-11-04): The run record shall keep the agent's
+final reply, cut to its last 2,000 characters. *Without it, handoff-5 could
+not say why two agents skipped `task done`.*
+
 **REQ-EVAL-58** is amended (2026-11-04): smoke shall also run a session with
 the handoff shell over a stand-in CLI, and report pass only if both
 `dev-sesssion` and `npx dev-sesssion` reached the stand-in, a `node` command
@@ -1220,6 +1234,8 @@ It is the measurement.
 | REQ-EVAL-74 | unit + smoke | `childEnv` with a shell puts its `bin` first on `PATH`, sets `NPM_CONFIG_PREFIX` and `NPM_CONFIG_OFFLINE=true`; without one, the allowlist only. Smoke's stand-in CLI is reached through `npx` |
 | REQ-EVAL-75 | unit | A Bash tool_use event in a stream → the event's `command` is the input command; a Read event has none |
 | REQ-EVAL-76 | unit | No runs → `handoff-1`. `handoff-1..4` all complete → `handoff-5`. `handoff-4` matching and pending → `handoff-4`. `handoff-4` pending but a different `cliVersion` → `handoff-5` |
+| REQ-EVAL-77 | unit | Handoff `agentArgs` allows `Bash(npx tsc:*)`, `Bash(npx vitest:*)`, `Bash(pnpm exec vitest:*)` and the `node_modules/.bin` forms; outside handoff no Bash rule. Whether a given phrasing matches is behaviour, read from the next handoff record's Bash events |
+| REQ-EVAL-78 | unit | `runColdAgent` over a captured stream reports the result event's text as `finalText`; `taskRecord` keeps the last 2,000 characters |
 | REQ-EVAL-66..71 | unit | Scripted agent over a real `init` of a fixture plan (built CLI): (a) writes the file and ticks the task in `SESSION_STATE.md` → every check passes; (b) writes the file only → `ticked` fails; (c) ticks two tasks → `otherChanged` names the second; (d) ticks the wrong task → `ticked` false, `otherChanged` names it; (e) writes an extra file → `update` indexes it through the workspace's git. Watch it fail: count any `done` task as `ticked` and (d) must go red; drop `commitWorkspace` and (a) and (e) must go red |
 | — | eval (paid, manual) | `--mode handoff --target` on DevNexus, 3 tasks × 1, after `--mode check` and `--mode smoke` pass |
 | — | eval (paid, manual) | `--mode calibrate`, then a committed pre-registration, then `--mode measure --tag <run-id>`. Results go into `EVAL_REPORT.md` as aggregate numbers only, without target file names |

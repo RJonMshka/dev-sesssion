@@ -37,6 +37,20 @@ export const CLI_SHELL_ALLOW: readonly string[] = [
 	"Bash(npx dev-sesssion:*)",
 ];
 
+/**
+ * The checks a real session runs before calling a task done, also allowed in
+ * the handoff shell (REQ-EVAL-77): `tsc` and `vitest`, the ways an agent
+ * writes them. The gate is planted after the agent stops, so a test run
+ * can't reach it.
+ */
+export const CHECK_SHELL_ALLOW: readonly string[] = ["tsc", "vitest"].flatMap((tool) => [
+	`Bash(npx ${tool}:*)`,
+	`Bash(pnpm ${tool}:*)`,
+	`Bash(pnpm exec ${tool}:*)`,
+	`Bash(node_modules/.bin/${tool}:*)`,
+	`Bash(./node_modules/.bin/${tool}:*)`,
+]);
+
 /** Where the CLI under test is installed, for a handoff agent's shell (REQ-EVAL-74). */
 export interface AgentShell {
 	/** Holds the `dev-sesssion` binary; goes first on `PATH`. */

@@ -145,6 +145,7 @@ function agentResult(
 		window: null,
 		stoppedBecause,
 		problems: [],
+		finalText: "Done.",
 	};
 }
 
@@ -499,5 +500,29 @@ describe("taskRecord (REQ-EVAL-51, 55)", () => {
 		});
 		expect(r.gateTail.endsWith("END")).toBe(true);
 		expect(r.gateTail.length).toBeLessThanOrEqual(500);
+	});
+
+	it("keeps the end of the agent's final reply (REQ-EVAL-78)", async () => {
+		const { taskRecord } = await import("../harness/task-run.js");
+		const entry = buildSchedule(["add"], 1, 1)[0];
+		if (entry === undefined) throw new Error("empty schedule");
+		const opts: ColdAgentOptions = { workspaceDir: "/ws", task: "x", bootstrap: null };
+		const r = taskRecord({
+			runId: "r1",
+			phase: "handoff",
+			entry,
+			cliVersion: "local",
+			startedAt: new Date(0),
+			durationMs: 1,
+			before: null,
+			result: {
+				agent: { ...agentResult(opts), finalText: `${"y".repeat(3000)}I could not run commands.` },
+				promptSha256: "f".repeat(64),
+				tampered: [],
+				gate: { passed: true, exitCode: 0, output: "" },
+			},
+		});
+		expect(r.finalText?.endsWith("I could not run commands.")).toBe(true);
+		expect(r.finalText?.length).toBe(2000);
 	});
 });

@@ -55,6 +55,8 @@ export interface TaskRunRecord {
 	readonly gatePassed: boolean;
 	/** The end of the gate's output, for reading a failure. */
 	readonly gateTail: string;
+	/** The end of the agent's last reply (REQ-EVAL-78); absent in older records. */
+	readonly finalText?: string;
 	/** Handoff runs only (REQ-EVAL-66..71). */
 	readonly handoff?: HandoffResult;
 }

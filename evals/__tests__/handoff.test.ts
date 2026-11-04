@@ -168,6 +168,7 @@ function scripted(act: (dir: string) => string[]): (o: ColdAgentOptions) => Prom
 			window: null,
 			stoppedBecause: "end_turn",
 			problems: [],
+			finalText: "",
 		};
 	};
 }
@@ -227,11 +228,19 @@ describe("the handoff shell (REQ-EVAL-73, REQ-EVAL-74)", () => {
 	const allowOf = (args: readonly string[]): string[] =>
 		(JSON.parse(at(args, "--settings")) as { permissions: { allow: string[] } }).permissions.allow;
 
-	it("gives a handoff agent Bash and the CLI allow rules, and no other agent either (REQ-EVAL-73)", () => {
+	it("gives a handoff agent Bash, the CLI and the checks, and no other agent either (REQ-EVAL-73, REQ-EVAL-77)", () => {
 		const h = coldAgentArgs({ ...base, handoff: true }, null);
 		expect(at(h, "--tools")).toBe(AGENT_TOOLS_HANDOFF.join(","));
 		expect(AGENT_TOOLS_HANDOFF).toContain("Bash");
 		expect(allowOf(h)).toContain("Bash(npx dev-sesssion:*)");
+		for (const r of [
+			"Bash(npx tsc:*)",
+			"Bash(npx vitest:*)",
+			"Bash(pnpm exec vitest:*)",
+			"Bash(node_modules/.bin/tsc:*)",
+			"Bash(./node_modules/.bin/vitest:*)",
+		])
+			expect(allowOf(h)).toContain(r); // REQ-EVAL-77
 		const plain = coldAgentArgs(base, null);
 		expect(at(plain, "--tools")).not.toContain("Bash");
 		expect(allowOf(plain).some((r) => r.startsWith("Bash"))).toBe(false);
