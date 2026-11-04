@@ -19,7 +19,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StopReason, WindowReport } from "../harness/claude-cli.js";
 import type { ColdAgentOptions, ColdAgentRun } from "../harness/cold-agent.js";
 import { type EntryResult, runSchedule } from "../harness/run-loop.js";
-import { readRecords, type TaskRunRecord } from "../harness/run-records.js";
+import {
+	appendRecord,
+	defaultRunId,
+	ensureMeta,
+	type RunMeta,
+	readRecords,
+	type TaskRunRecord,
+} from "../harness/run-records.js";
 import { buildSchedule, type ScheduleEntry } from "../harness/schedule.js";
 import { prepareTaskWorkspace } from "../harness/target-workspace.js";
 import { type CliRunner, runTaskArm } from "../harness/task-run.js";
@@ -385,6 +392,58 @@ describe("runSchedule (REQ-EVAL-53, 54, 61)", () => {
 			},
 		});
 		expect(befores).toEqual([null, w]);
+	});
+});
+
+describe("the default run id (REQ-EVAL-76)", () => {
+	const schedule = buildSchedule(["a", "b"], 1, 1, ["bootstrap"]);
+	const keys = schedule.map((e) => e.key);
+	const meta: Omit<RunMeta, "runId"> = {
+		phase: "handoff",
+		seed: 1,
+		repeats: 1,
+		tasks: ["a", "b"],
+		cliVersion: "local@abc",
+	};
+	/** Starts run `id` with `meta`, and records its first `done` entries. */
+	const start = async (id: string, done: number, m = meta): Promise<void> => {
+		const file = path.join(root, "runs", `${id}.jsonl`);
+		await ensureMeta(file, { runId: id, ...m });
+		for (const e of schedule.slice(0, done))
+			await appendRecord(file, entryResult(e, "end_turn").record);
+	};
+
+	it("starts handoff-1 when there is no run yet", async () => {
+		expect(await defaultRunId(root, meta, keys)).toBe("handoff-1");
+	});
+
+	it("starts one above the highest when every run is complete", async () => {
+		for (const id of ["handoff-1", "handoff-2", "handoff-10"]) await start(id, 2);
+		await start("pilot-11", 0, { ...meta, phase: "pilot" });
+		expect(await defaultRunId(root, meta, keys)).toBe("handoff-11");
+	});
+
+	it("resumes the highest run when it matches and has entries pending", async () => {
+		await start("handoff-3", 2);
+		await start("handoff-4", 1);
+		expect(await defaultRunId(root, meta, keys)).toBe("handoff-4");
+	});
+
+	it("starts a new run when the pending one was made by another build", async () => {
+		await start("handoff-4", 1, { ...meta, cliVersion: "local@old" });
+		expect(await defaultRunId(root, meta, keys)).toBe("handoff-5");
+	});
+
+	it("names the run id to resume with when it pauses", async () => {
+		const out = await runSchedule({
+			schedule,
+			recordsFile: path.join(root, "runs", "handoff-7.jsonl"),
+			runId: "handoff-7",
+			threshold: 0.7,
+			runEntry: async (e) => entryResult(e, "usage_limit"),
+		});
+		expect(out.status).toBe("paused");
+		expect(out.message).toContain("--run-id handoff-7");
 	});
 });
 

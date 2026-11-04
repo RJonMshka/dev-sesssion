@@ -143,3 +143,39 @@ export async function ensureMeta(file: string, meta: RunMeta): Promise<void> {
 		);
 	}
 }
+
+/** True when a stored meta matches this invocation's schedule inputs. */
+function sameMeta(stored: Record<string, unknown>, meta: Omit<RunMeta, "runId">): boolean {
+	return (Object.keys(meta) as (keyof typeof meta)[]).every(
+		(k) => JSON.stringify(stored[k]) === JSON.stringify(meta[k]),
+	);
+}
+
+/**
+ * The run id to use when none is given (REQ-EVAL-76): the highest
+ * `<phase>-<n>` if it matches this invocation and has entries pending, so
+ * re-running a paused command resumes it; otherwise `<phase>-<n+1>`.
+ *
+ * @param reportDir - The report directory; runs live in its `runs/`.
+ * @param meta - This invocation's schedule inputs.
+ * @param keys - Every schedule key this invocation would run.
+ * @returns The run id.
+ */
+export async function defaultRunId(
+	reportDir: string,
+	meta: Omit<RunMeta, "runId">,
+	keys: readonly string[],
+): Promise<string> {
+	const dir = path.join(reportDir, "runs");
+	const re = new RegExp(`^${meta.phase}-(\\d+)\\.meta\\.json$`);
+	const names = await fs.readdir(dir).catch(() => [] as string[]);
+	const highest = Math.max(0, ...names.map((n) => Number(re.exec(n)?.[1] ?? 0)));
+	if (highest === 0) return `${meta.phase}-1`;
+	const last = `${meta.phase}-${String(highest)}`;
+	const stored = JSON.parse(
+		await fs.readFile(path.join(dir, `${last}.meta.json`), "utf8"),
+	) as Record<string, unknown>;
+	const done = new Set((await readRecords(recordsFile(reportDir, last))).map((r) => r.key));
+	const pending = keys.some((k) => !done.has(k));
+	return sameMeta(stored, meta) && pending ? last : `${meta.phase}-${String(highest + 1)}`;
+}

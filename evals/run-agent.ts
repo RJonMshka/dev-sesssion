@@ -56,6 +56,7 @@ import {
 } from "./harness/published-cli.js";
 import { runSchedule } from "./harness/run-loop.js";
 import {
+	defaultRunId,
 	ensureMeta,
 	type Phase,
 	readRecords,
@@ -488,22 +489,30 @@ async function scheduledRuns(
 	if (mode.phase === "handoff") requireStateTasks(ctx.tasks);
 	const cli = await installCli(opts);
 	const cliVersion = await versionLabel(cli);
-	const runId = opts.runId ?? `${mode.phase}-${String(opts.seed)}`;
-	const file = recordsFile(reportDir(REPO_ROOT, opts), runId);
 	const ids = ctx.tasks.map((t) => t.id);
-	await ensureMeta(file, {
-		runId,
+	const schedule = buildSchedule(ids, opts.repeats, opts.seed, mode.arms);
+	const meta = {
 		phase: mode.phase,
 		seed: opts.seed,
 		repeats: opts.repeats,
 		tasks: ids,
 		cliVersion,
-	});
-	const schedule = buildSchedule(ids, opts.repeats, opts.seed, mode.arms);
+	};
+	const dir = reportDir(REPO_ROOT, opts);
+	const runId =
+		opts.runId ??
+		(await defaultRunId(
+			dir,
+			meta,
+			schedule.map((e) => e.key),
+		));
+	const file = recordsFile(dir, runId);
+	await ensureMeta(file, { runId, ...meta });
 	log(`${mode.phase} ${runId}: ${String(schedule.length)} runs · dev-sesssion ${cliVersion}`);
 	const outcome = await runSchedule({
 		schedule,
 		recordsFile: file,
+		runId,
 		threshold: opts.pauseAt,
 		log,
 		runEntry: async (entry, before) => {

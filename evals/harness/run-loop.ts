@@ -29,6 +29,13 @@ function resetText(resetsAt: number | null): string {
 	return resetsAt === null ? "an unreported time" : new Date(resetsAt * 1000).toISOString();
 }
 
+/** How to resume a paused run. */
+function resumeHint(runId: string | undefined): string {
+	return runId === undefined
+		? "Re-run the same command to resume."
+		: `Re-run with --run-id ${runId} to resume.`;
+}
+
 /**
  * Runs every pending entry in schedule order.
  *
@@ -39,6 +46,8 @@ function resetText(resetsAt: number | null): string {
 export async function runSchedule(opts: {
 	readonly schedule: readonly ScheduleEntry[];
 	readonly recordsFile: string;
+	/** Named in a pause message, so the owner can resume it (REQ-EVAL-76). */
+	readonly runId?: string;
 	readonly threshold: number;
 	readonly now?: () => number;
 	readonly runEntry: (e: ScheduleEntry, before: WindowReport | null) => Promise<EntryResult>;
@@ -57,7 +66,7 @@ export async function runSchedule(opts: {
 			return {
 				status: "paused",
 				ran,
-				message: `paused: ${gate.reason}; resets at ${resetText(gate.resetsAt)}. Re-run the same command to resume.`,
+				message: `paused: ${gate.reason}; resets at ${resetText(gate.resetsAt)}. ${resumeHint(opts.runId)}`,
 			};
 		}
 		ran += 1;
@@ -69,7 +78,7 @@ export async function runSchedule(opts: {
 			return {
 				status: "paused",
 				ran,
-				message: `paused: a usage limit cut off ${entry.key}; resets at ${resetText(last?.resetsAt ?? null)}. Re-run the same command to resume.`,
+				message: `paused: a usage limit cut off ${entry.key}; resets at ${resetText(last?.resetsAt ?? null)}. ${resumeHint(opts.runId)}`,
 			};
 		}
 		if (record.stoppedBecause === "invalid_env") {
