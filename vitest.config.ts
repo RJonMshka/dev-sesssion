@@ -44,6 +44,8 @@ export default defineConfig({
 					// run only inside that target's task workspace.
 					exclude: ["evals/.cache/**", "evals/targets/*.local/**"],
 					environment: "node",
+					// Several drive the built CLI many times over, as integration tests do.
+					testTimeout: 30_000,
 				},
 			},
 		],
