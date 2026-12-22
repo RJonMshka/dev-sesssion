@@ -9,6 +9,9 @@ assert against these as captured output.
 - `probe-2.1.317-plugins-on.jsonl` — init event only, CLI 2.1.317 on
   2026-11-03 with no `--settings`: four built-in plugins, `cc-plugin-privacy`
   new since 2.1.311. Session ids zeroed.
+- `probe-2.1.356-plugins-on.jsonl` — init event only, CLI 2.1.356 on
+  2026-12-22 with the four plugins above switched off: `cc-plugin-flag-gate`,
+  `cc-plugin-flag` and `cc-plugin-verbs` still load. Ids zeroed.
 - `probe-isolated.jsonl` — the final flag set (must pass).
 - `probe-deny-rules.jsonl` — final flags plus deny rules: denied Reads,
   Grep and Glob that never surface the denied canaries.

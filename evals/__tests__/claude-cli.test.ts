@@ -228,6 +228,7 @@ describe("isolationSettings (REQ-EVAL-49)", () => {
 	it.each([
 		"probe-memory-on-plugins-on.jsonl",
 		"probe-2.1.317-plugins-on.jsonl",
+		"probe-2.1.356-plugins-on.jsonl",
 	])("disables every built-in plugin %s saw load (REQ-EVAL-48)", (fixture) => {
 		const seen = (initOf(fixture) as { plugins: { source: string }[] }).plugins;
 		const s = isolationSettings([]);

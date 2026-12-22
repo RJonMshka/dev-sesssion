@@ -64,13 +64,16 @@ const ENV_ALLOWLIST = ["HOME", "USER", "PATH"] as const;
 
 /**
  * Built-in plugins the probes saw load by default. One reads AGENTS.md.
- * CLI 2.1.317 added `cc-plugin-privacy`; smoke fails until a new one is listed.
+ * CLI 2.1.317 added `cc-plugin-privacy`, and 2.1.356 the last three; smoke fails until a new one is listed.
  */
 const BUILTIN_PLUGINS = [
 	"cc-plugin-agents-md@builtin",
 	"cc-plugin-telemetry@builtin",
 	"cc-plugin-plugin-authoring@builtin",
 	"cc-plugin-privacy@builtin",
+	"cc-plugin-flag-gate@builtin",
+	"cc-plugin-flag@builtin",
+	"cc-plugin-verbs@builtin",
 ];
 
 /** The tool `--json-schema` adds to carry the answer. */

@@ -25,7 +25,7 @@
  *          check for work not done yet, each tried on the original code (REQ-EVAL-80..82)
  *        `pnpm eval:agent --mode shadow --target <file> --local [--repeats 5]` — handoff sessions
  *          whose final code is saved (REQ-EVAL-83)
- *        `pnpm eval:agent --mode score --target <file> --checks <run-id> --shadow <run-id>` — every
+ *        `pnpm eval:agent --mode score --target <file> --checks <run-ids> --shadow <run-ids>` — every
  *          saved check on every saved result; no model call (REQ-EVAL-84..86)
  *
  * The version defaults to `packages/cli/package.json`'s (REQ-EVAL-25).
@@ -758,6 +758,29 @@ function tallyLine(name: string, t: Tally): string {
 }
 
 /**
+ * Reads the records of one or more runs. Tasks may be run side by side, one
+ * run id each, so a score takes a comma-separated list.
+ *
+ * @param dir - The report directory.
+ * @param ids - Run ids, comma-separated.
+ * @returns Every record.
+ * @throws {Error} If a run has no records, or two runs hold the same task and repeat.
+ */
+async function recordsOf(dir: string, ids: string): Promise<TaskRunRecord[]> {
+	const runs = await Promise.all(
+		ids.split(",").map(async (id) => {
+			const records = await readRecords(recordsFile(dir, id));
+			if (records.length === 0) throw new Error(`run ${id} has no records`);
+			return records;
+		}),
+	);
+	const all = runs.flat();
+	if (new Set(all.map((r) => r.key)).size < all.length)
+		throw new Error(`${ids}: two runs hold the same task and repeat`);
+	return all;
+}
+
+/**
  * Score mode: every saved check on every saved result of its task, with no
  * model call (REQ-EVAL-84..86).
  *
@@ -768,10 +791,9 @@ function tallyLine(name: string, t: Tally): string {
 async function score(opts: AgentOptions): Promise<void> {
 	const ctx = await loadTarget(opts);
 	const dir = reportDir(REPO_ROOT, opts);
-	const files = [opts.checks ?? "", opts.shadow ?? ""].map((id) => recordsFile(dir, id));
-	const [checkFile = "", finalFile = ""] = files;
-	const [checkRuns, finals] = await Promise.all(files.map(readRecords));
-	if (!checkRuns?.length || !finals?.length) throw new Error("a run to score has no records");
+	const [checkRuns = [], finals = []] = await Promise.all(
+		[opts.checks ?? "", opts.shadow ?? ""].map((ids) => recordsOf(dir, ids)),
+	);
 	// Each task has its own workspaces, so tasks can run side by side.
 	const scored = await Promise.all(
 		ctx.tasks.map(async (task) =>
@@ -786,7 +808,10 @@ async function score(opts: AgentOptions): Promise<void> {
 							repeat: r.repeat,
 							source:
 								r.check?.written === true
-									? await fs.readFile(artifactFile(checkFile, task.id, r.repeat, "check"), "utf8")
+									? await fs.readFile(
+											artifactFile(recordsFile(dir, r.runId), task.id, r.repeat, "check"),
+											"utf8",
+										)
 									: null,
 						})),
 				),
@@ -794,7 +819,7 @@ async function score(opts: AgentOptions): Promise<void> {
 					.filter((r) => r.task === task.id)
 					.map((r) => ({
 						repeat: r.repeat,
-						patch: artifactFile(finalFile, task.id, r.repeat, "patch"),
+						patch: artifactFile(recordsFile(dir, r.runId), task.id, r.repeat, "patch"),
 						gatePassed: r.gatePassed,
 						ticked: r.handoff?.ticked === true,
 					})),
