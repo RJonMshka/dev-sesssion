@@ -27,6 +27,6 @@ export function sessionLoopLines(sessionDir: string, style: SessionLoopStyle): r
 		`${label("Start")} Work from ${code(`${sessionDir}/NEXT_PROMPT.md`)} (${code(`${CLI_COMMAND} prompt`)} prints it). It names the active chunk, the files to load, and the tasks in order.`,
 		`${label("Each task")} When a task is finished, run ${code(`${CLI_COMMAND} task done <n>`)} with its number, or a word only that task contains.`,
 		`${label("End")} Run ${code(`${CLI_COMMAND} update --yes`)}. It records the files you changed and writes the next session's prompt. Moving to the next chunk is the owner's call.`,
-		`${label("Never")} Edit files in ${code(`${sessionDir}/`)} by hand; the commands keep them valid. If you cannot run commands, leave ${code(`${sessionDir}/`)} as it is and list the tasks you finished.`,
+		`${label("Never")} Edit files in ${code(`${sessionDir}/`)} by hand; the commands keep them valid. If a ${code(CLI_COMMAND)} command itself fails or is refused, leave ${code(`${sessionDir}/`)} as it is and list the tasks you finished. Another command being refused, such as a build or a test, is no reason to skip ${code(`${CLI_COMMAND} task done`)} or ${code(`${CLI_COMMAND} update`)}.`,
 	];
 }
