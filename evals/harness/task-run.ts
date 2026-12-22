@@ -25,6 +25,7 @@ import type { ColdAgentOptions, ColdAgentRun } from "./cold-agent.js";
 import type { InstalledCli } from "./published-cli.js";
 import type { Phase, TaskRunRecord } from "./run-records.js";
 import type { Arm, ScheduleEntry } from "./schedule.js";
+import type { CheckArmResult } from "./shadow.js";
 import {
 	commitWorkspace,
 	plantGates,
@@ -47,6 +48,8 @@ export interface TaskArmResult {
 	/** Gate paths the agent wrote (REQ-EVAL-21). */
 	readonly tampered: readonly string[];
 	readonly gate: GateResult;
+	/** Calls that could have shown the answer (REQ-EVAL-87). */
+	readonly suspect?: readonly string[];
 }
 
 /**
@@ -195,7 +198,10 @@ async function readText(dir: string, rel: string): Promise<string> {
  *   `stateTask` isn't a task of the chunk — before any agent runs.
  */
 export async function runHandoffArm(
-	opts: Omit<Parameters<typeof runTaskArm>[0], "arm">,
+	opts: Omit<Parameters<typeof runTaskArm>[0], "arm"> & {
+		/** Sees the workspace as the session left it, before the gate is planted (REQ-EVAL-83). */
+		readonly onStopped?: (dir: string) => Promise<void>;
+	},
 ): Promise<HandoffArmResult> {
 	const { cli, task } = opts;
 	const ws = await prepareTaskWorkspace(opts.target, task, {
@@ -224,6 +230,7 @@ export async function runHandoffArm(
 			? unindexedFiles(agent.filesWritten, await readText(ws.dir, ".session/FILE_INDEX.md"))
 			: [];
 		const next = await readText(ws.dir, ".session/NEXT_PROMPT.md");
+		await opts.onStopped?.(ws.dir);
 		const tampered = await plantGates(ws.dir, ws.gates);
 		const gate = await runTaskGate(ws.dir, task.gate);
 		const handoff = judgeHandoff({
@@ -267,7 +274,7 @@ export function taskRecord(opts: {
 	readonly startedAt: Date;
 	readonly durationMs: number;
 	readonly before: WindowReport | null;
-	readonly result: TaskArmResult | HandoffArmResult;
+	readonly result: TaskArmResult | HandoffArmResult | CheckArmResult;
 }): TaskRunRecord {
 	const { agent, gate } = opts.result;
 	return {
@@ -298,5 +305,7 @@ export function taskRecord(opts: {
 		gateTail: gate.output.slice(-GATE_TAIL_CHARS),
 		finalText: agent.finalText.slice(-FINAL_TEXT_CHARS),
 		...("handoff" in opts.result ? { handoff: opts.result.handoff } : {}),
+		...("check" in opts.result ? { check: opts.result.check } : {}),
+		...(opts.result.suspect === undefined ? {} : { suspect: opts.result.suspect }),
 	};
 }

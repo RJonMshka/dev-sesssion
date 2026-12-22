@@ -402,6 +402,68 @@ run can't reach it.*
 final reply, cut to its last 2,000 characters. *Without it, handoff-5 could
 not say why two agents skipped `task done`.*
 
+### Shadow checks (added 2026-12-22)
+
+*Why.* `LLD-proof-of-done.md` (branch `feat/proof-of-done`) makes `task done`
+run a check first. That helps only if a check written **before** the work, by
+someone who has not seen the hidden gate, fails on wrong code and passes on
+right code. Nothing recorded so far can say: past records keep a gate verdict,
+not the code, and no such check was ever written.
+
+*Shape.* Writing checks and doing tasks are separate runs, joined afterwards
+from saved files:
+
+```
+--mode checks ─► <run>/<task>-<n>.check   ─┐
+                                           ├─► --mode score   no model, repeatable
+--mode shadow ─► <run>/<task>-<n>.patch   ─┘
+```
+
+Checks come first because they can end the experiment cheaply. The original
+code is known to be right, so a check that rejects it would block right work.
+
+**REQ-EVAL-79**: After a target's dependencies are installed, the cache copy
+shall hold only the directories workspaces link to. *Found 2026-12-22: the
+cache kept the whole pinned tree, so `ls -la` in a workspace showed a path
+beside which the removed file sat. No call in handoff-1 to -6 used it.*
+
+**REQ-EVAL-80**: While in checks mode, the agent tier shall run one session per
+task and repeat that is given the task line and the starting repository, and
+shall not give it the gate, the removed files or a session.
+
+**REQ-EVAL-81**: When a check-writing session ends, the harness shall keep the
+one test file it was asked for and discard everything else it wrote.
+
+**REQ-EVAL-82**: The harness shall run each check against the original code and
+against the starting repository, in fresh workspaces, and record both results.
+*A check that passes with the file missing proves nothing.*
+
+**REQ-EVAL-83**: While in shadow mode, the agent tier shall run handoff
+sessions, shall save each session's final change before the gate is planted,
+and shall not tell the agent about any check.
+
+**REQ-EVAL-84**: While in score mode, the harness shall call no model. It shall
+rebuild each final state from its saved change, and shall exclude, and name,
+any whose gate verdict differs from the recorded one.
+
+**REQ-EVAL-85**: The score shall pair check *n* with session *n* of a task for
+its verdict, and shall report every other pairing separately. *Five checks on
+five results is 25 pairs from ten sessions: useful to read, not independent.*
+
+**REQ-EVAL-86**: Where a session wrote no check, the score shall count it as
+passing: it catches nothing and blocks nothing.
+
+**REQ-EVAL-87**: The run record shall name each tool call that succeeded outside
+the workspace, or whose command names the target's source or its cache.
+
+**REQ-EVAL-88**: The checks summary shall advise stopping when a quarter or more
+of the checks reject the original code. *Four of 15 would be unlikely (about
+6%) if the true rate were the 10% the experiment allows.*
+
+The score's verdict uses the thresholds `LLD-proof-of-done.md` fixed before any
+run: catch at least 50% of gate-failed sessions, block at most 10% of
+gate-passed ones, and at least five of each, or it is undecided.
+
 **REQ-EVAL-58** is amended (2026-11-04): smoke shall also run a session with
 the handoff shell over a stand-in CLI, and report pass only if both
 `dev-sesssion` and `npx dev-sesssion` reached the stand-in, a `node` command

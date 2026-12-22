@@ -117,6 +117,16 @@ export const TASK_FRAMING = [
 ].join(" ");
 
 /**
+ * What a check writer is told instead (REQ-EVAL-80). {@link TASK_FRAMING}
+ * asks for an implementation, which is what it must not write.
+ */
+export const CHECK_FRAMING = [
+	"You are working in an existing TypeScript project.",
+	"Match the conventions of its existing tests.",
+	"When the test is written, reply with a one-line summary and stop.",
+].join(" ");
+
+/**
  * Builds the opening message. Control gets the task line; bootstrap gets the
  * generated prompt, then the same task line.
  *
@@ -161,6 +171,11 @@ export interface ColdAgentOptions {
 	 * the system prompt (REQ-EVAL-63, -64). Bootstrap only.
 	 */
 	readonly handoff?: boolean;
+	/**
+	 * `check-writer` writes a test for work not done yet (REQ-EVAL-80): denied
+	 * what every arm is denied, with a shell for `tsc` and `vitest` only.
+	 */
+	readonly role?: "check-writer";
 	/** The CLI under test, put on a handoff agent's PATH (REQ-EVAL-74). Required in handoff. */
 	readonly shell?: AgentShell;
 }
@@ -187,6 +202,15 @@ function handoffSystemPrompt(claudeMd: string | null): string {
 export function coldAgentArgs(opts: ColdAgentOptions, claudeMd: string | null): string[] {
 	const handoff = opts.handoff === true;
 	const fixed = handoff ? AGENT_DENIED.filter((d) => !HANDOFF_ALLOWED.includes(d)) : AGENT_DENIED;
+	if (opts.role === "check-writer") {
+		return agentArgs({
+			prompt: opts.task,
+			tools: AGENT_TOOLS_HANDOFF,
+			deny: [...AGENT_DENIED, ...(opts.deny ?? [])],
+			allow: CHECK_SHELL_ALLOW,
+			appendSystemPrompt: CHECK_FRAMING,
+		});
+	}
 	return agentArgs({
 		prompt: openingMessage(opts.task, opts.bootstrap),
 		tools: handoff ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS,
@@ -215,7 +239,10 @@ export async function runColdAgentTrace(opts: ColdAgentOptions): Promise<ClaudeR
 	return await runClaude({
 		cwd: opts.workspaceDir,
 		args,
-		expected: { model: AGENT_MODEL, tools: handoff ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS },
+		expected: {
+			model: AGENT_MODEL,
+			tools: handoff || opts.role === "check-writer" ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS,
+		},
 		maxTurns: opts.maxTurns ?? MAX_TURNS,
 		...(opts.shell === undefined ? {} : { shell: opts.shell }),
 		...(opts.spawn === undefined ? {} : { spawn: opts.spawn }),

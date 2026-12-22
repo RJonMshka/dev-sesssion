@@ -7,9 +7,22 @@
 import * as path from "node:path";
 
 /** The agent tier's modes. `fixture` is the original built-in-fixture ablation run. */
-export type AgentMode = "fixture" | "smoke" | "check" | "handoff" | "pilot";
+const MODES = [
+	"fixture",
+	"smoke",
+	"check",
+	"handoff",
+	"pilot",
+	"checks",
+	"shadow",
+	"score",
+] as const;
 
-const MODES: readonly AgentMode[] = ["fixture", "smoke", "check", "handoff", "pilot"];
+/** One of {@link MODES}. */
+export type AgentMode = (typeof MODES)[number];
+
+/** Runs per task when `--repeats` is absent. */
+const DEFAULT_REPEATS: Partial<Record<AgentMode, number>> = { handoff: 1, checks: 5, shadow: 5 };
 
 /** Parsed options. */
 export interface AgentOptions {
@@ -27,6 +40,10 @@ export interface AgentOptions {
 	/** Five-hour utilisation at which to pause (REQ-EVAL-52). */
 	readonly pauseAt: number;
 	readonly runId?: string;
+	/** Score mode: the checks run to use (REQ-EVAL-84). */
+	readonly checks?: string;
+	/** Score mode: the shadow run to use. */
+	readonly shadow?: string;
 }
 
 /** The value after a flag, or undefined when the flag is absent. */
@@ -67,6 +84,10 @@ export function parseAgentOptions(argv: readonly string[], defaultVersion: strin
 	const only = flagValue(argv, "--only");
 	const tag = flagValue(argv, "--tag");
 	const runId = flagValue(argv, "--run-id");
+	const checks = flagValue(argv, "--checks");
+	const shadow = flagValue(argv, "--shadow");
+	if (mode === "score" && (checks === undefined || shadow === undefined))
+		throw new Error("--mode score needs --checks <run-id> and --shadow <run-id>");
 	return {
 		mode,
 		version: flagValue(argv, "--version") ?? defaultVersion,
@@ -75,10 +96,12 @@ export function parseAgentOptions(argv: readonly string[], defaultVersion: strin
 		...(only === undefined ? {} : { only }),
 		...(tag === undefined ? {} : { tag }),
 		...(runId === undefined ? {} : { runId }),
+		...(checks === undefined ? {} : { checks }),
+		...(shadow === undefined ? {} : { shadow }),
 		repeats: numberOf(
 			argv,
 			"--repeats",
-			mode === "handoff" ? 1 : 3,
+			DEFAULT_REPEATS[mode] ?? 3,
 			(n) => Number.isInteger(n) && n >= 1,
 		),
 		seed: numberOf(argv, "--seed", 1, Number.isInteger),

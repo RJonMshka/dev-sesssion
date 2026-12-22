@@ -357,6 +357,30 @@ export function installEnv(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	return env;
 }
 
+/** Marks a finished install. */
+const STAMP = ".installed";
+
+/**
+ * Drops everything from an installed cache but the linked directories
+ * (REQ-EVAL-79). Workspaces link here, so an agent can learn this path; the
+ * pinned source, with the answers in it, must not sit beside the link.
+ *
+ * @param dir - The cache copy.
+ * @param links - Repo-relative directories to keep.
+ * @returns Resolves once pruned; a pruned cache is left as it is.
+ */
+export async function pruneCache(dir: string, links: readonly string[]): Promise<void> {
+	const visit = async (rel: string): Promise<void> => {
+		for (const name of await fs.readdir(path.join(dir, rel))) {
+			const at = path.posix.join(rel, name);
+			if (at === STAMP || links.includes(at)) continue;
+			if (links.some((l) => l.startsWith(`${at}/`))) await visit(at);
+			else await fs.rm(path.join(dir, at), { recursive: true, force: true });
+		}
+	};
+	await visit("");
+}
+
 /**
  * Installs a target's dependencies once per pinned commit, into a cache copy
  * of the pinned tree. Never runs in the source checkout.
@@ -376,8 +400,11 @@ export async function ensureTargetDeps(
 		.digest("hex")
 		.slice(0, 8);
 	const dir = path.join(cacheRoot, `${target.id}-${target.sha}-${key}`);
-	const stamp = path.join(dir, ".installed");
-	if ((await readOrNull(stamp)) !== null) return dir;
+	const stamp = path.join(dir, STAMP);
+	if ((await readOrNull(stamp)) !== null) {
+		await pruneCache(dir, target.deps.link); // installs from before REQ-EVAL-79
+		return dir;
+	}
 	await fs.rm(dir, { recursive: true, force: true });
 	await fs.mkdir(dir, { recursive: true });
 	await archiveTree(target.sourceDir, target.sha, dir);
@@ -394,6 +421,7 @@ export async function ensureTargetDeps(
 			`deps install failed in the cache copy: ${`${e.stderr ?? ""}${e.stdout ?? ""}`.trim().slice(-2000) || String(e.message)}`,
 		);
 	}
+	await pruneCache(dir, target.deps.link);
 	await fs.writeFile(stamp, `${new Date().toISOString()}\n`, "utf8");
 	return dir;
 }

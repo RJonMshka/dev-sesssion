@@ -16,7 +16,7 @@ import type { StopReason, ToolEvent, Usage, WindowReport } from "./claude-cli.js
 import type { Arm } from "./schedule.js";
 
 /** Which experiment a run belongs to. Only `measure` runs are analysed (REQ-EVAL-36, -57). */
-export type Phase = "handoff" | "pilot" | "calibrate" | "measure";
+export type Phase = "handoff" | "checks" | "shadow" | "pilot" | "calibrate" | "measure";
 
 /** Everything kept about one run. */
 export interface TaskRunRecord {
@@ -57,8 +57,15 @@ export interface TaskRunRecord {
 	readonly gateTail: string;
 	/** The end of the agent's last reply (REQ-EVAL-78); absent in older records. */
 	readonly finalText?: string;
-	/** Handoff runs only (REQ-EVAL-66..71). */
+	/** Handoff and shadow runs only (REQ-EVAL-66..71). */
 	readonly handoff?: HandoffResult;
+	/**
+	 * Checks runs only (REQ-EVAL-82). There, `gatePassed` is the check's verdict
+	 * on the original code.
+	 */
+	readonly check?: { readonly written: boolean; readonly rejectsEmpty: boolean };
+	/** Calls that could have shown the answer (REQ-EVAL-87); absent when not looked for. */
+	readonly suspect?: readonly string[];
 }
 
 /**

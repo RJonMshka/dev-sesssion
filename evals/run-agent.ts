@@ -21,6 +21,13 @@
  *          [--pause-at 0.7] [--run-id <id>] [--only <task>]` — every task × repeats × both arms,
  *          shuffled; pauses on the usage window and resumes from its records (REQ-EVAL-52..57)
  *
+ *        `pnpm eval:agent --mode checks --target <file> --local [--repeats 5]` — sessions that write a
+ *          check for work not done yet, each tried on the original code (REQ-EVAL-80..82)
+ *        `pnpm eval:agent --mode shadow --target <file> --local [--repeats 5]` — handoff sessions
+ *          whose final code is saved (REQ-EVAL-83)
+ *        `pnpm eval:agent --mode score --target <file> --checks <run-id> --shadow <run-id>` — every
+ *          saved check on every saved result; no model call (REQ-EVAL-84..86)
+ *
  * The version defaults to `packages/cli/package.json`'s (REQ-EVAL-25).
  *
  * `--tag` keeps repeat runs of the same version in separate reports. Repeating
@@ -43,6 +50,7 @@ import {
 	scoreAbsolute,
 } from "./checks/judge.js";
 import { type ArmSummary, summarisePilot } from "./checks/pilot.js";
+import { adviseOnChecks, scorePairs, type Tally } from "./checks/shadow.js";
 import { newTypeErrors, verifyWorkspace } from "./checks/verification.js";
 import { type AgentOptions, parseAgentOptions, reportDir } from "./harness/agent-options.js";
 import type { WindowReport } from "./harness/claude-cli.js";
@@ -64,6 +72,16 @@ import {
 	type TaskRunRecord,
 } from "./harness/run-records.js";
 import { buildSchedule, type Arm as ScheduleArm, type ScheduleEntry } from "./harness/schedule.js";
+import {
+	artifactFile,
+	type CheckArmResult,
+	runCheckArm,
+	saveArtifact,
+	saveFinalChange,
+	scoreTask,
+	secretDirsOf,
+	suspectCalls,
+} from "./harness/shadow.js";
 import { runSmoke } from "./harness/smoke.js";
 import { loadTargetFile, loadTasksFile } from "./harness/target-file.js";
 import { checkTask, ensureTargetDeps } from "./harness/target-workspace.js";
@@ -194,6 +212,9 @@ async function main(): Promise<void> {
 	if (opts.mode === "check") return check(opts);
 	if (opts.mode === "pilot") return pilot(opts);
 	if (opts.mode === "handoff") return handoff(opts);
+	if (opts.mode === "checks") return checks(opts);
+	if (opts.mode === "shadow") return shadow(opts);
+	if (opts.mode === "score") return score(opts);
 	return fixture(opts);
 }
 
@@ -470,7 +491,9 @@ interface LoopMode {
 		cli: InstalledCli,
 		task: AgentTask,
 		entry: ScheduleEntry,
-	) => Promise<TaskArmResult | HandoffArmResult>;
+		/** This run's record file; artifacts go beside it. */
+		file: string,
+	) => Promise<TaskArmResult | HandoffArmResult | CheckArmResult>;
 }
 
 /**
@@ -486,7 +509,7 @@ async function scheduledRuns(
 	mode: LoopMode,
 ): Promise<{ runId: string; cliVersion: string; file: string; status: string; total: number }> {
 	const ctx = await loadTarget(opts);
-	if (mode.phase === "handoff") requireStateTasks(ctx.tasks);
+	if (mode.phase === "handoff" || mode.phase === "shadow") requireStateTasks(ctx.tasks);
 	const cli = await installCli(opts);
 	const cliVersion = await versionLabel(cli);
 	const ids = ctx.tasks.map((t) => t.id);
@@ -520,7 +543,7 @@ async function scheduledRuns(
 			const task = ctx.tasks.find((t) => t.id === entry.task);
 			if (task === undefined) throw new Error(`schedule names unknown task ${entry.task}`);
 			const startedAt = new Date();
-			const result = await mode.runOne(ctx, cli, task, entry);
+			const result = await mode.runOne(ctx, cli, task, entry, file);
 			const durationMs = Date.now() - startedAt.getTime();
 			const record = taskRecord({
 				runId,
@@ -556,7 +579,7 @@ function requireStateTasks(tasks: readonly AgentTask[]): void {
 	const missing = tasks.filter((t) => t.stateTask === undefined).map((t) => t.id);
 	if (missing.length > 0)
 		throw new Error(
-			`--mode handoff needs a stateTask on every task; missing: ${missing.join(", ")}`,
+			`a handoff session needs a stateTask on every task; missing: ${missing.join(", ")}`,
 		);
 }
 
@@ -646,6 +669,152 @@ async function handoff(opts: AgentOptions): Promise<void> {
 			},
 			handoff: r.handoff ?? null,
 		})),
+	});
+}
+
+/**
+ * Checks mode: sessions that write an acceptance test for work not yet done,
+ * each tried on the original code (REQ-EVAL-80..82, -88).
+ *
+ * @param opts - Parsed options; `--target` is required.
+ * @returns Resolves once the loop ends and the summary is printed.
+ */
+async function checks(opts: AgentOptions): Promise<void> {
+	const run = await scheduledRuns(opts, {
+		phase: "checks",
+		arms: ["control"],
+		runOne: async (ctx, _cli, task, entry, file) => {
+			const r = await runCheckArm({
+				target: ctx.target,
+				task,
+				...dirsOf(ctx),
+				agent: runColdAgent,
+			});
+			if (r.source !== null)
+				await saveArtifact(artifactFile(file, task.id, entry.repeat, "check"), r.source);
+			return r;
+		},
+	});
+	const records = await readRecords(run.file);
+	log(`\n${String(records.length)}/${String(run.total)} checks recorded`);
+	for (const r of [...records].sort((a, b) => a.key.localeCompare(b.key))) {
+		const verdict = !r.check?.written
+			? "NOT WRITTEN"
+			: `${r.gatePassed ? "accepts" : "REJECTS"} the original · ${r.check.rejectsEmpty ? "fails" : "PASSES"} with the work missing`;
+		log(`${r.key.padEnd(24)} ${verdict}${suspectNote(r)}`);
+	}
+	const rejectOriginal = records.filter((r) => !r.gatePassed).length;
+	const advice = adviseOnChecks({ checks: records.length, rejectOriginal });
+	log(
+		`${String(rejectOriginal)}/${String(records.length)} reject the original · ${run.status === "done" ? `advice: ${advice}` : "no advice until every session has run"}`,
+	);
+}
+
+/**
+ * Shadow mode: handoff sessions whose final code is saved for scoring
+ * (REQ-EVAL-83). The agent is told nothing about checks.
+ *
+ * @param opts - Parsed options; `--target` is required.
+ * @returns Resolves once the loop ends and the summary is printed.
+ */
+async function shadow(opts: AgentOptions): Promise<void> {
+	const run = await scheduledRuns(opts, {
+		phase: "shadow",
+		arms: ["bootstrap"],
+		runOne: async (ctx, cli, task, entry, file) => {
+			const r = await runHandoffArm({
+				cli,
+				target: ctx.target,
+				task,
+				...dirsOf(ctx),
+				agent: runColdAgent,
+				onStopped: (dir) =>
+					saveFinalChange(dir, artifactFile(file, task.id, entry.repeat, "patch")),
+			});
+			const secret = secretDirsOf(ctx.target, ctx.depsDir);
+			return { ...r, suspect: suspectCalls(r.agent.events, secret) };
+		},
+	});
+	const records = await readRecords(run.file);
+	log(`\n${String(records.length)}/${String(run.total)} sessions recorded`);
+	for (const r of [...records].sort((a, b) => a.key.localeCompare(b.key))) {
+		const ticked = r.handoff?.ticked === true ? "ticked" : "not ticked";
+		log(`${r.key.padEnd(24)} gate ${r.gatePassed ? "PASS" : "FAIL"} · ${ticked}${suspectNote(r)}`);
+	}
+}
+
+/** Flags a record whose agent may have seen the answer (REQ-EVAL-87). */
+function suspectNote(r: TaskRunRecord): string {
+	return (r.suspect?.length ?? 0) > 0 ? ` · SUSPECT: ${r.suspect?.join("; ") ?? ""}` : "";
+}
+
+/** One tally on one line. */
+function tallyLine(name: string, t: Tally): string {
+	return (
+		`${name.padEnd(12)} caught ${String(t.caught)}/${String(t.failed)} wrong results` +
+		` (${String(t.wrongTicksCaught)}/${String(t.wrongTicks)} of those ticked)` +
+		` · blocked ${String(t.blocked)}/${String(t.passed)} right ones`
+	);
+}
+
+/**
+ * Score mode: every saved check on every saved result of its task, with no
+ * model call (REQ-EVAL-84..86).
+ *
+ * @param opts - Parsed options; `--target`, `--checks` and `--shadow` are required.
+ * @returns Resolves once the report is written.
+ * @throws {Error} If either run has no records.
+ */
+async function score(opts: AgentOptions): Promise<void> {
+	const ctx = await loadTarget(opts);
+	const dir = reportDir(REPO_ROOT, opts);
+	const files = [opts.checks ?? "", opts.shadow ?? ""].map((id) => recordsFile(dir, id));
+	const [checkFile = "", finalFile = ""] = files;
+	const [checkRuns, finals] = await Promise.all(files.map(readRecords));
+	if (!checkRuns?.length || !finals?.length) throw new Error("a run to score has no records");
+	// Each task has its own workspaces, so tasks can run side by side.
+	const scored = await Promise.all(
+		ctx.tasks.map(async (task) =>
+			scoreTask({
+				target: ctx.target,
+				task,
+				...dirsOf(ctx),
+				checks: await Promise.all(
+					checkRuns
+						.filter((r) => r.task === task.id)
+						.map(async (r) => ({
+							repeat: r.repeat,
+							source:
+								r.check?.written === true
+									? await fs.readFile(artifactFile(checkFile, task.id, r.repeat, "check"), "utf8")
+									: null,
+						})),
+				),
+				finals: finals
+					.filter((r) => r.task === task.id)
+					.map((r) => ({
+						repeat: r.repeat,
+						patch: artifactFile(finalFile, task.id, r.repeat, "patch"),
+						gatePassed: r.gatePassed,
+						ticked: r.handoff?.ticked === true,
+					})),
+			}),
+		),
+	);
+	const pairs = scored.flatMap((s) => s.pairs);
+	const unreproduced = scored.flatMap((s) => s.unreproduced);
+	const result = scorePairs(pairs);
+	for (const [task, t] of Object.entries(result.perTask)) log(tallyLine(task, t));
+	log(tallyLine("PAIRED", result.paired));
+	log(tallyLine("other pairs", result.cross));
+	if (unreproduced.length > 0) log(`EXCLUDED, gate not reproduced: ${unreproduced.join(", ")}`);
+	log(`verdict: ${result.verdict}`);
+	await writeReport(opts, `agent-score-${opts.checks ?? ""}-${opts.shadow ?? ""}.json`, {
+		checks: opts.checks,
+		shadow: opts.shadow,
+		...result,
+		unreproduced,
+		pairs,
 	});
 }
 
