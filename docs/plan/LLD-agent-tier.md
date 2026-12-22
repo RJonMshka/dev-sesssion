@@ -464,6 +464,25 @@ The score's verdict uses the thresholds `LLD-proof-of-done.md` fixed before any
 run: catch at least 50% of gate-failed sessions, block at most 10% of
 gate-passed ones, and at least five of each, or it is undecided.
 
+*Result, 2026-12-22 (`checks-1-store`, `-eventbus`, `-api-client`).* All 15
+checks fail with the work missing. Store and eventbus: 10 of 10 accept the
+original. api-client: 0 of 5. That is 5 of 15, so REQ-EVAL-88 advises **stop**,
+and the shadow sessions were not run. The rule stands as written, though the
+rejections are not simply bad checks. Two things were tried on throwaway copies:
+
+- *The original with 500 added to its retried statuses:* all five checks pass,
+  and so does the gate. The type file promises retries on "5xx"; the original
+  retries only 429, 502, 503 and 504. The checks found code and comment
+  disagreeing.
+- *That copy with `post(path, body)` in place of `post(path, { body })`,* built
+  to give the failure handoff-2 to -6 recorded: the gate fails and all five
+  checks pass. Nothing calls `post`, and the task and plan do not say which
+  form is wanted; checks 1, 2 and 5 say in comments that they allow both.
+
+So the gate asserts something the task never settled. The api-client failures
+are weak evidence of careless work, and a check written from the same task
+cannot be expected to catch them.
+
 **REQ-EVAL-58** is amended (2026-11-04): smoke shall also run a session with
 the handoff shell over a stand-in CLI, and report pass only if both
 `dev-sesssion` and `npx dev-sesssion` reached the stand-in, a `node` command
