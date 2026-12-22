@@ -16,7 +16,14 @@ import type { StopReason, ToolEvent, Usage, WindowReport } from "./claude-cli.js
 import type { Arm } from "./schedule.js";
 
 /** Which experiment a run belongs to. Only `measure` runs are analysed (REQ-EVAL-36, -57). */
-export type Phase = "handoff" | "checks" | "shadow" | "pilot" | "calibrate" | "measure";
+export type Phase =
+	| "handoff"
+	| "checks"
+	| "shadow"
+	| "questions"
+	| "pilot"
+	| "calibrate"
+	| "measure";
 
 /** Everything kept about one run. */
 export interface TaskRunRecord {
@@ -64,6 +71,11 @@ export interface TaskRunRecord {
 	 * on the original code.
 	 */
 	readonly check?: { readonly written: boolean; readonly rejectsEmpty: boolean };
+	/**
+	 * Questions runs only (REQ-EVAL-90). There, `gatePassed` says only that the
+	 * list was readable.
+	 */
+	readonly questions?: { readonly asked: number; readonly problem: string | null };
 	/** Calls that could have shown the answer (REQ-EVAL-87); absent when not looked for. */
 	readonly suspect?: readonly string[];
 }

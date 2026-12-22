@@ -60,6 +60,15 @@ export interface TargetDeps {
 	readonly link: readonly string[];
 }
 
+/** Something evidence shows a task leaves open (REQ-EVAL-92). */
+export interface KnownQuestion {
+	/** Used as a mark in the worksheet. */
+	readonly id: string;
+	readonly question: string;
+	/** Whether the trial fails when sessions don't ask it (REQ-EVAL-93). */
+	readonly required: boolean;
+}
+
 /** One task on a real target (LLD-agent-tier.md, "Specifying tasks"). */
 export interface AgentTask {
 	readonly id: string;
@@ -75,6 +84,8 @@ export interface AgentTask {
 	/** Files deleted before `init`; their content is the ground truth. */
 	readonly removeFiles: readonly string[];
 	readonly gate: TaskGate;
+	/** What evidence shows the task leaves open; never shown to an agent (REQ-EVAL-89). */
+	readonly knownQuestions?: readonly KnownQuestion[];
 }
 
 /** A task's held-out gate (REQ-EVAL-21). */

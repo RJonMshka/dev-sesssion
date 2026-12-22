@@ -483,6 +483,67 @@ So the gate asserts something the task never settled. The api-client failures
 are weak evidence of careless work, and a check written from the same task
 cannot be expected to catch them.
 
+### Open questions (added 2026-12-22)
+
+*Why.* The checks run showed that neither a check nor an agent can get right
+what the task never settled: five api-client sessions chose `post(path, body)`,
+the gate wanted `post(path, { body })`, and nothing said so. The idea is to have
+an agent list what a task leaves open **before** work starts, so its owner can
+answer. It is useful only if it raises the questions that matter and few others.
+This trial measures that, and nothing else: no answer is fed to any session.
+
+*What is known to be open* was fixed before any session, from evidence:
+
+| Task | Open | Evidence | Required |
+|---|---|---|---|
+| api-client | how `post`, `put` and `patch` take the body | failed the gate in handoff-2 to -6 | yes |
+| eventbus | what happens when a listener throws | the gate's header: nothing outside the file reveals it | no |
+| eventbus | which methods exist beyond `on` and `emit` | the same | no |
+| store | nothing known | `src/index.ts` names every export | control |
+
+Retrying HTTP 500 is **not** on the list: `api/types.ts` says "5xx", so the
+repository settles it, and asking would be noise.
+
+```
+--mode questions ─► <run>/<task>-<n>.questions ─► --mode grade ─► worksheet
+                                                   (a person marks each question)
+                                                  --mode grade ─► score
+```
+
+A person marks the questions because matching wording by pattern would decide
+the result by how the pattern was written.
+
+**REQ-EVAL-89**: While in questions mode, the agent tier shall run one session
+per task and repeat, given the task line and the starting repository, that is
+asked for at most five open questions, and told that none is a good answer. It
+shall not give the session the gate, the removed files, or the known questions.
+
+**REQ-EVAL-90**: When a session ends, the harness shall keep its question list
+as written. Where the list is missing or malformed, the record shall say so, and
+the session shall count as having asked nothing.
+
+**REQ-EVAL-91**: When grade mode finds no worksheet for its runs, it shall write
+one holding every question with an empty mark, and shall not overwrite one that
+exists.
+
+**REQ-EVAL-92**: When the worksheet exists, grade mode shall call no model and
+shall count, per known question, the sessions that asked it, and, per session,
+the questions marked `noise`. It shall refuse a mark it does not know.
+
+**REQ-EVAL-93**: The grade shall be `continue` only if every required question
+was asked in at least 80% of its task's sessions, and there is at most one
+`noise` question per session on average. It shall be `undecided` while any
+question is unmarked or a required question's task has fewer than five sessions.
+
+Marks: `worth` (the owner would want to be asked), `noise` (the repository
+settles it, or the answer would change nothing that matters), or a known
+question's id. The thresholds and the request's wording are fixed before the
+first session. The wording was written by someone who knew the api-client
+answer, so a pass here should be repeated on a task nobody has studied.
+
+*If it passes*, the next step is to give the owner's answers to both the check
+writer and the implementer and rerun checks mode. That is not designed yet.
+
 **REQ-EVAL-58** is amended (2026-11-04): smoke shall also run a session with
 the handoff shell over a stand-in CLI, and report pass only if both
 `dev-sesssion` and `npx dev-sesssion` reached the stand-in, a `node` command
@@ -1313,6 +1374,7 @@ It is the measurement.
 | REQ-EVAL-65 | unit | A task with no `stateTask` → invalid, agent stub never called; a `stateTask` absent from `status --json` after a real `init` on a fixture → invalid |
 | REQ-EVAL-73 | unit + smoke | Handoff `agentArgs`: tools include Bash, `permissions.allow` holds exactly the write rules plus `Bash(dev-sesssion:*)` and `Bash(npx dev-sesssion:*)`; outside handoff no Bash and no Bash rule. `StreamTrace` over the 2.1.318 probe: both CLI calls ok, `cat secret.txt` and the `&&` form refused. Live behaviour is re-checked by `--mode smoke` |
 | REQ-EVAL-79..88 | unit | `shadow.test.ts`: toy git repos and scripted agents. Also run by hand on DevNexus (2026-12-22), with the original code and an empty change as two "sessions" and the gate as the check: every gate verdict reproduced, original accepted, empty rejected, on all three tasks |
+| REQ-EVAL-89..93 | unit | `questions.test.ts`: toy git repos and scripted agents. Also run by hand on DevNexus (2026-12-22) with a scripted agent: no gate, removed file or known question visible in any workspace, and the worksheet and grade read back |
 | REQ-EVAL-74 | unit + smoke | `childEnv` with a shell puts its `bin` first on `PATH`, sets `NPM_CONFIG_PREFIX` and `NPM_CONFIG_OFFLINE=true`; without one, the allowlist only. Smoke's stand-in CLI is reached through `npx` |
 | REQ-EVAL-75 | unit | A Bash tool_use event in a stream → the event's `command` is the input command; a Read event has none |
 | REQ-EVAL-76 | unit | No runs → `handoff-1`. `handoff-1..4` all complete → `handoff-5`. `handoff-4` matching and pending → `handoff-4`. `handoff-4` pending but a different `cliVersion` → `handoff-5` |

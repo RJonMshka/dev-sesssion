@@ -10,7 +10,8 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentTask, EvalTarget, TargetDeps, TaskGate } from "../types.js";
+import { PLAIN_MARKS } from "../checks/questions.js";
+import type { AgentTask, EvalTarget, KnownQuestion, TargetDeps, TaskGate } from "../types.js";
 
 /**
  * Narrows a value to a plain object.
@@ -166,6 +167,32 @@ function readGate(id: string, v: unknown): TaskGate {
 }
 
 /**
+ * Validates a task's known questions (REQ-EVAL-92).
+ *
+ * @param id - Task id, for messages.
+ * @param v - The raw value.
+ * @returns The questions.
+ * @throws {Error} On a shape violation, a duplicate id, or an id that is a plain mark.
+ */
+function readKnownQuestions(id: string, v: unknown): KnownQuestion[] {
+	if (!Array.isArray(v)) throw new Error(`task ${id}: knownQuestions must be a list`);
+	const seen = new Set<string>(PLAIN_MARKS);
+	return v.map((k: unknown) => {
+		if (
+			!isRecord(k) ||
+			typeof k.id !== "string" ||
+			!/^[a-z0-9-]+$/.test(k.id) ||
+			typeof k.question !== "string" ||
+			typeof k.required !== "boolean"
+		)
+			throw new Error(`task ${id}: knownQuestions items need an id, a question and required`);
+		if (seen.has(k.id)) throw new Error(`task ${id}: known question id ${k.id} is taken`);
+		seen.add(k.id);
+		return { id: k.id, question: k.question, required: k.required };
+	});
+}
+
+/**
  * Validates one task.
  *
  * @param v - The raw value.
@@ -174,7 +201,7 @@ function readGate(id: string, v: unknown): TaskGate {
  */
 function readTask(v: unknown): AgentTask {
 	if (!isRecord(v)) throw new Error("each task must be an object");
-	const { id, chunk, task, removeFiles, gate, stateTask } = v;
+	const { id, chunk, task, removeFiles, gate, stateTask, knownQuestions } = v;
 	if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(id))
 		throw new Error("task id must be lowercase letters, digits and dashes");
 	if (typeof chunk !== "number" || chunk <= 0)
@@ -194,6 +221,9 @@ function readTask(v: unknown): AgentTask {
 		...(stateTask === undefined ? {} : { stateTask }),
 		removeFiles: removed,
 		gate: readGate(id, gate),
+		...(knownQuestions === undefined
+			? {}
+			: { knownQuestions: readKnownQuestions(id, knownQuestions) }),
 	};
 }
 

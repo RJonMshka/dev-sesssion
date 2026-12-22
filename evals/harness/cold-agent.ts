@@ -126,6 +126,12 @@ export const CHECK_FRAMING = [
 	"When the test is written, reply with a one-line summary and stop.",
 ].join(" ");
 
+/** What an asker is told instead (REQ-EVAL-89). */
+export const ASKER_FRAMING = [
+	"You are working in an existing TypeScript project.",
+	"When the list is written, reply with a one-line summary and stop.",
+].join(" ");
+
 /**
  * Builds the opening message. Control gets the task line; bootstrap gets the
  * generated prompt, then the same task line.
@@ -174,8 +180,10 @@ export interface ColdAgentOptions {
 	/**
 	 * `check-writer` writes a test for work not done yet (REQ-EVAL-80): denied
 	 * what every arm is denied, with a shell for `tsc` and `vitest` only.
+	 * `asker` lists what a task leaves open (REQ-EVAL-89): file tools only, and
+	 * it may read the repository's own `CLAUDE.md`, which can settle a question.
 	 */
-	readonly role?: "check-writer";
+	readonly role?: "check-writer" | "asker";
 	/** The CLI under test, put on a handoff agent's PATH (REQ-EVAL-74). Required in handoff. */
 	readonly shell?: AgentShell;
 }
@@ -209,6 +217,14 @@ export function coldAgentArgs(opts: ColdAgentOptions, claudeMd: string | null): 
 			deny: [...AGENT_DENIED, ...(opts.deny ?? [])],
 			allow: CHECK_SHELL_ALLOW,
 			appendSystemPrompt: CHECK_FRAMING,
+		});
+	}
+	if (opts.role === "asker") {
+		return agentArgs({
+			prompt: opts.task,
+			tools: AGENT_TOOLS,
+			deny: [...AGENT_DENIED.filter((d) => d !== "CLAUDE.md"), ...(opts.deny ?? [])],
+			appendSystemPrompt: ASKER_FRAMING,
 		});
 	}
 	return agentArgs({

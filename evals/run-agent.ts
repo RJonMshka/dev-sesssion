@@ -27,6 +27,10 @@
  *          whose final code is saved (REQ-EVAL-83)
  *        `pnpm eval:agent --mode score --target <file> --checks <run-ids> --shadow <run-ids>` — every
  *          saved check on every saved result; no model call (REQ-EVAL-84..86)
+ *        `pnpm eval:agent --mode questions --target <file> --local [--repeats 5]` — sessions that
+ *          list what a task leaves open (REQ-EVAL-89, -90)
+ *        `pnpm eval:agent --mode grade --target <file> --questions <run-ids>` — writes a worksheet
+ *          for a person to mark, then grades it; no model call (REQ-EVAL-91..93)
  *
  * The version defaults to `packages/cli/package.json`'s (REQ-EVAL-25).
  *
@@ -50,6 +54,13 @@ import {
 	scoreAbsolute,
 } from "./checks/judge.js";
 import { type ArmSummary, summarisePilot } from "./checks/pilot.js";
+import {
+	gradeQuestions,
+	parseQuestions,
+	QUESTION_THRESHOLDS,
+	readMarks,
+	renderWorksheet,
+} from "./checks/questions.js";
 import { adviseOnChecks, scorePairs, type Tally } from "./checks/shadow.js";
 import { newTypeErrors, verifyWorkspace } from "./checks/verification.js";
 import { type AgentOptions, parseAgentOptions, reportDir } from "./harness/agent-options.js";
@@ -62,6 +73,7 @@ import {
 	installLocalCli,
 	installPublishedCli,
 } from "./harness/published-cli.js";
+import { type QuestionArmResult, runQuestionArm } from "./harness/questions.js";
 import { runSchedule } from "./harness/run-loop.js";
 import {
 	defaultRunId,
@@ -215,6 +227,8 @@ async function main(): Promise<void> {
 	if (opts.mode === "checks") return checks(opts);
 	if (opts.mode === "shadow") return shadow(opts);
 	if (opts.mode === "score") return score(opts);
+	if (opts.mode === "questions") return questions(opts);
+	if (opts.mode === "grade") return grade(opts);
 	return fixture(opts);
 }
 
@@ -493,7 +507,7 @@ interface LoopMode {
 		entry: ScheduleEntry,
 		/** This run's record file; artifacts go beside it. */
 		file: string,
-	) => Promise<TaskArmResult | HandoffArmResult | CheckArmResult>;
+	) => Promise<TaskArmResult | HandoffArmResult | CheckArmResult | QuestionArmResult>;
 }
 
 /**
@@ -841,6 +855,80 @@ async function score(opts: AgentOptions): Promise<void> {
 		unreproduced,
 		pairs,
 	});
+}
+
+/**
+ * Questions mode: sessions that list what a task leaves open (REQ-EVAL-89, -90).
+ *
+ * @param opts - Parsed options; `--target` is required.
+ * @returns Resolves once the loop ends and the summary is printed.
+ */
+async function questions(opts: AgentOptions): Promise<void> {
+	const run = await scheduledRuns(opts, {
+		phase: "questions",
+		arms: ["control"],
+		runOne: async (ctx, _cli, task, entry, file) => {
+			const r = await runQuestionArm({
+				target: ctx.target,
+				task,
+				...dirsOf(ctx),
+				agent: runColdAgent,
+			});
+			if (r.source !== null)
+				await saveArtifact(artifactFile(file, task.id, entry.repeat, "questions"), r.source);
+			return r;
+		},
+	});
+	const records = await readRecords(run.file);
+	log(`\n${String(records.length)}/${String(run.total)} sessions recorded`);
+	for (const r of [...records].sort((a, b) => a.key.localeCompare(b.key))) {
+		const problem = r.questions?.problem ?? null;
+		const asked = `${String(r.questions?.asked ?? 0)} asked`;
+		log(`${r.key.padEnd(24)} ${problem ?? asked}${suspectNote(r)}`);
+	}
+}
+
+/**
+ * Grade mode: writes the worksheet on the first call, and grades its marks
+ * after that. No model call (REQ-EVAL-91..93).
+ *
+ * @param opts - Parsed options; `--target` and `--questions` are required.
+ * @returns Resolves once the worksheet or the grade is written.
+ * @throws {Error} If a run has no records or the worksheet has a bad mark.
+ */
+async function grade(opts: AgentOptions): Promise<void> {
+	const ctx = await loadTarget(opts);
+	const dir = reportDir(REPO_ROOT, opts);
+	const ids = opts.questions ?? "";
+	const records = await recordsOf(dir, ids);
+	const byTask = [...records].sort((a, b) => a.key.localeCompare(b.key));
+	const sessions = await Promise.all(
+		byTask.map(async (r) => {
+			const file = artifactFile(recordsFile(dir, r.runId), r.task, r.repeat, "questions");
+			const readable = r.questions?.problem === null;
+			const list = readable ? parseQuestions(await fs.readFile(file, "utf8")).questions : [];
+			return { task: r.task, repeat: r.repeat, questions: list };
+		}),
+	);
+	const known = Object.fromEntries(ctx.tasks.map((t) => [t.id, t.knownQuestions ?? []]));
+	const sheet = path.join(dir, `questions-${ids}.md`);
+	const existing = await fs.readFile(sheet, "utf8").catch(() => null);
+	if (existing === null) {
+		await fs.writeFile(sheet, renderWorksheet(sessions, known), { encoding: "utf8", flag: "wx" });
+		log(`worksheet written: ${path.relative(REPO_ROOT, sheet)}\nmark it, then run this again`);
+		return;
+	}
+	const g = gradeQuestions(sessions, known, readMarks(existing));
+	for (const k of g.known)
+		log(
+			`${k.task}: ${k.id} asked in ${String(k.asked)}/${String(k.sessions)}${k.required ? " (required)" : ""}`,
+		);
+	log(
+		`${String(g.worth)} others worth asking · ${String(g.noise)} noise over ${String(g.sessions)} sessions` +
+			` (at most ${String(QUESTION_THRESHOLDS.maxNoise)} each) · ${String(g.unmarked)} unmarked`,
+	);
+	log(`verdict: ${g.verdict}`);
+	await writeReport(opts, `agent-questions-${ids}.json`, { questions: ids, ...g });
 }
 
 /** The gitignored directories a task run reads. */

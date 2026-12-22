@@ -82,7 +82,7 @@ export function artifactFile(
 	recordsFile: string,
 	task: string,
 	repeat: number,
-	kind: "check" | "patch",
+	kind: "check" | "patch" | "questions",
 ): string {
 	return path.join(recordsFile.replace(/\.jsonl$/, ""), `${task}-${String(repeat)}.${kind}`);
 }

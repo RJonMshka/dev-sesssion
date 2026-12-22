@@ -16,13 +16,20 @@ const MODES = [
 	"checks",
 	"shadow",
 	"score",
+	"questions",
+	"grade",
 ] as const;
 
 /** One of {@link MODES}. */
 export type AgentMode = (typeof MODES)[number];
 
 /** Runs per task when `--repeats` is absent. */
-const DEFAULT_REPEATS: Partial<Record<AgentMode, number>> = { handoff: 1, checks: 5, shadow: 5 };
+const DEFAULT_REPEATS: Partial<Record<AgentMode, number>> = {
+	handoff: 1,
+	checks: 5,
+	shadow: 5,
+	questions: 5,
+};
 
 /** Parsed options. */
 export interface AgentOptions {
@@ -44,6 +51,8 @@ export interface AgentOptions {
 	readonly checks?: string;
 	/** Score mode: the shadow run to use. */
 	readonly shadow?: string;
+	/** Grade mode: the questions runs to use (REQ-EVAL-91). */
+	readonly questions?: string;
 }
 
 /** The value after a flag, or undefined when the flag is absent. */
@@ -88,6 +97,9 @@ export function parseAgentOptions(argv: readonly string[], defaultVersion: strin
 	const shadow = flagValue(argv, "--shadow");
 	if (mode === "score" && (checks === undefined || shadow === undefined))
 		throw new Error("--mode score needs --checks <run-id> and --shadow <run-id>");
+	const questions = flagValue(argv, "--questions");
+	if (mode === "grade" && questions === undefined)
+		throw new Error("--mode grade needs --questions <run-ids>");
 	return {
 		mode,
 		version: flagValue(argv, "--version") ?? defaultVersion,
@@ -98,6 +110,7 @@ export function parseAgentOptions(argv: readonly string[], defaultVersion: strin
 		...(runId === undefined ? {} : { runId }),
 		...(checks === undefined ? {} : { checks }),
 		...(shadow === undefined ? {} : { shadow }),
+		...(questions === undefined ? {} : { questions }),
 		repeats: numberOf(
 			argv,
 			"--repeats",

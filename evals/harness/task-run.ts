@@ -23,6 +23,7 @@ import type { AgentTask, EvalTarget } from "../types.js";
 import type { WindowReport } from "./claude-cli.js";
 import type { ColdAgentOptions, ColdAgentRun } from "./cold-agent.js";
 import type { InstalledCli } from "./published-cli.js";
+import type { QuestionArmResult } from "./questions.js";
 import type { Phase, TaskRunRecord } from "./run-records.js";
 import type { Arm, ScheduleEntry } from "./schedule.js";
 import type { CheckArmResult } from "./shadow.js";
@@ -274,7 +275,7 @@ export function taskRecord(opts: {
 	readonly startedAt: Date;
 	readonly durationMs: number;
 	readonly before: WindowReport | null;
-	readonly result: TaskArmResult | HandoffArmResult | CheckArmResult;
+	readonly result: TaskArmResult | HandoffArmResult | CheckArmResult | QuestionArmResult;
 }): TaskRunRecord {
 	const { agent, gate } = opts.result;
 	return {
@@ -306,6 +307,7 @@ export function taskRecord(opts: {
 		finalText: agent.finalText.slice(-FINAL_TEXT_CHARS),
 		...("handoff" in opts.result ? { handoff: opts.result.handoff } : {}),
 		...("check" in opts.result ? { check: opts.result.check } : {}),
+		...("questions" in opts.result ? { questions: opts.result.questions } : {}),
 		...(opts.result.suspect === undefined ? {} : { suspect: opts.result.suspect }),
 	};
 }
