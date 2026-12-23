@@ -541,6 +541,23 @@ question's id. The thresholds and the request's wording are fixed before the
 first session. The wording was written by someone who knew the api-client
 answer, so a pass here should be repeated on a task nobody has studied.
 
+*Result, 2026-12-22 (`questions-1-store`, `-eventbus`, `-api-client`): it does
+not pass.* No api-client session asked how `post` takes its body: 0 of 5, where
+4 were needed. All five lists were read in full, options included. No marking
+can change that, so the worksheet was left unmarked and grade mode still prints
+`undecided`; noise was not measured.
+
+- The lists were consistent, not random: all five api-client sessions asked
+  about the success value, the base URL, retry policy and a timeout, and four of
+  them about a 401. All five eventbus sessions asked both optional questions.
+- 14 of 15 sessions asked the full five, on the control task too, so "an empty
+  list is a good answer" had no visible effect. A cap of five may have hidden
+  the missing question, or no session may have noticed it; this run can't say.
+- In checks mode, 3 of 5 sessions noted the same ambiguity unprompted, in
+  comments beside the call they had to write. Writing the call may be what
+  exposes it. That is a guess made after seeing the data, and needs its own test
+  on a task nobody has studied.
+
 *If it passes*, the next step is to give the owner's answers to both the check
 writer and the implementer and rerun checks mode. That is not designed yet.
 
