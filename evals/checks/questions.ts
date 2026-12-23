@@ -1,6 +1,6 @@
 /**
  * Open questions: reading an agent's list, the worksheet a person marks, and
- * the grade (LLD-agent-tier.md, REQ-EVAL-90..93). Pure: text in, text out.
+ * the grade (LLD-agent-tier.md, REQ-EVAL-90..93, -97..99). Pure: text in, text out.
  *
  * @module
  */
@@ -37,6 +37,17 @@ export const PLAIN_MARKS: readonly string[] = ["worth", "noise"];
 
 /** Thresholds from LLD-agent-tier.md. Do not tune them after a run. */
 export const QUESTION_THRESHOLDS = { minAsked: 0.8, maxNoise: 1, minSessions: 5 } as const;
+
+/**
+ * Thresholds for reported gaps, from LLD-agent-tier.md. Do not tune them after
+ * a run. `minAsked` is over all required questions, `minAskedEach` over one.
+ */
+export const GAP_THRESHOLDS = {
+	minAsked: 0.8,
+	minAskedEach: 0.6,
+	maxNoise: 1,
+	sessions: 5,
+} as const;
 
 /** How often a known question was asked. */
 export interface KnownTally {
@@ -160,20 +171,18 @@ export function readMarks(sheet: string): Map<string, string | null> {
 	return marks;
 }
 
-/**
- * Grades the trial (REQ-EVAL-92, -93).
- *
- * @param sessions - Every session, those that asked nothing included.
- * @param known - Known questions by task.
- * @param marks - From {@link readMarks}.
- * @returns The tallies and verdict.
- * @throws {Error} If a question has no entry, or a mark is not allowed for its task.
- */
-export function gradeQuestions(
+/** One session's marks, in the order of its questions. */
+interface MarkedSession {
+	readonly task: string;
+	readonly marks: readonly (string | null)[];
+}
+
+/** Counts marks; the verdict is the caller's. */
+function tallyMarks(
 	sessions: readonly QuestionSession[],
 	known: KnownByTask,
 	marks: ReadonlyMap<string, string | null>,
-): QuestionGrade {
+): { readonly marked: readonly MarkedSession[]; readonly grade: Omit<QuestionGrade, "verdict"> } {
 	const marked = sessions.map((s) => ({
 		task: s.task,
 		marks: s.questions.map((_, i) => {
@@ -199,7 +208,67 @@ export function gradeQuestions(
 		}));
 	});
 	const totals = { noise: count("noise"), unmarked: count(null), sessions: sessions.length };
-	return { ...totals, known: tallies, worth: count("worth"), verdict: decide(tallies, totals) };
+	return { marked, grade: { ...totals, known: tallies, worth: count("worth") } };
+}
+
+/**
+ * Grades the trial (REQ-EVAL-92, -93).
+ *
+ * @param sessions - Every session, those that asked nothing included.
+ * @param known - Known questions by task.
+ * @param marks - From {@link readMarks}.
+ * @returns The tallies and verdict.
+ * @throws {Error} If a question has no entry, or a mark is not allowed for its task.
+ */
+export function gradeQuestions(
+	sessions: readonly QuestionSession[],
+	known: KnownByTask,
+	marks: ReadonlyMap<string, string | null>,
+): QuestionGrade {
+	const { grade } = tallyMarks(sessions, known, marks);
+	return { ...grade, verdict: decide(grade.known, grade) };
+}
+
+/**
+ * Grades reported gaps (REQ-EVAL-97..99). Part of the trial can be graded: the
+ * verdict is `stop` once the sessions still to run could not save it.
+ *
+ * @param sessions - The sessions so far, those that reported nothing included.
+ * @param known - Known questions for every task of the trial, run or not.
+ * @param marks - From {@link readMarks}.
+ * @returns The tallies and verdict.
+ * @throws {Error} If a task has more sessions than the trial allows, or a mark is bad.
+ */
+export function gradeGaps(
+	sessions: readonly QuestionSession[],
+	known: KnownByTask,
+	marks: ReadonlyMap<string, string | null>,
+): QuestionGrade {
+	const { minAsked, minAskedEach, maxNoise, sessions: each } = GAP_THRESHOLDS;
+	const tasks = Object.keys(known);
+	const ran = (task: string): number => sessions.filter((s) => s.task === task).length;
+	for (const task of tasks)
+		if (ran(task) > each)
+			throw new Error(
+				`${task} has ${String(ran(task))} sessions; the trial allows ${String(each)}`,
+			);
+	const { marked, grade } = tallyMarks(sessions, known, marks);
+	if (grade.unmarked > 0) return { ...grade, verdict: "undecided" };
+	const missed = grade.known.filter((k) => k.required).map((k) => k.sessions - k.asked);
+	const required = tasks.flatMap((t) => (known[t] ?? []).filter((k) => k.required)).length;
+	const planned = required * each;
+	const noiseIn = (ts: readonly string[]): number =>
+		marked.filter((s) => ts.includes(s.task)).flatMap((s) => s.marks.filter((m) => m === "noise"))
+			.length;
+	const controls = tasks.filter((t) => (known[t] ?? []).length === 0);
+	const lost =
+		(planned - missed.reduce((a, b) => a + b, 0)) / planned < minAsked ||
+		missed.some((m) => (each - m) / each < minAskedEach) ||
+		noiseIn(tasks) > maxNoise * each * tasks.length ||
+		noiseIn(controls) > maxNoise * each * controls.length;
+	if (lost) return { ...grade, verdict: "stop" };
+	const complete = planned > 0 && tasks.every((t) => ran(t) === each);
+	return { ...grade, verdict: complete ? "continue" : "undecided" };
 }
 
 /** Applies the thresholds. */

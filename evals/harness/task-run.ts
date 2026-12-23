@@ -22,6 +22,7 @@ import type { GateResult } from "../checks/verification.js";
 import type { AgentTask, EvalTarget } from "../types.js";
 import type { WindowReport } from "./claude-cli.js";
 import type { ColdAgentOptions, ColdAgentRun } from "./cold-agent.js";
+import type { GapArmResult } from "./gaps.js";
 import type { InstalledCli } from "./published-cli.js";
 import type { QuestionArmResult } from "./questions.js";
 import type { Phase, TaskRunRecord } from "./run-records.js";
@@ -275,7 +276,12 @@ export function taskRecord(opts: {
 	readonly startedAt: Date;
 	readonly durationMs: number;
 	readonly before: WindowReport | null;
-	readonly result: TaskArmResult | HandoffArmResult | CheckArmResult | QuestionArmResult;
+	readonly result:
+		| TaskArmResult
+		| HandoffArmResult
+		| CheckArmResult
+		| QuestionArmResult
+		| GapArmResult;
 }): TaskRunRecord {
 	const { agent, gate } = opts.result;
 	return {

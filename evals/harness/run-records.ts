@@ -21,6 +21,7 @@ export type Phase =
 	| "checks"
 	| "shadow"
 	| "questions"
+	| "gaps"
 	| "pilot"
 	| "calibrate"
 	| "measure";
@@ -67,13 +68,13 @@ export interface TaskRunRecord {
 	/** Handoff and shadow runs only (REQ-EVAL-66..71). */
 	readonly handoff?: HandoffResult;
 	/**
-	 * Checks runs only (REQ-EVAL-82). There, `gatePassed` is the check's verdict
+	 * Checks and gaps runs only (REQ-EVAL-82, -96). There, `gatePassed` is the check's verdict
 	 * on the original code.
 	 */
 	readonly check?: { readonly written: boolean; readonly rejectsEmpty: boolean };
 	/**
-	 * Questions runs only (REQ-EVAL-90). There, `gatePassed` says only that the
-	 * list was readable.
+	 * Questions and gaps runs only (REQ-EVAL-90, -95). In a questions run,
+	 * `gatePassed` says only that the list was readable.
 	 */
 	readonly questions?: { readonly asked: number; readonly problem: string | null };
 	/** Calls that could have shown the answer (REQ-EVAL-87); absent when not looked for. */

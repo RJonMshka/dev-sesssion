@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { parseQuestions } from "../checks/questions.js";
+import { parseQuestions, type QuestionList } from "../checks/questions.js";
 import type { AgentTask, EvalTarget } from "../types.js";
 import { secretDirsOf, suspectCalls, type TargetDirs } from "./shadow.js";
 import { prepareTaskWorkspace } from "./target-workspace.js";
@@ -37,6 +37,25 @@ export function questionRequest(task: AgentTask): string {
 		"",
 		`Write ${QUESTIONS_FILE} in the project root: a JSON list of { "question": string, "options": string[], "looked": string }, where "options" are the concrete answers you see and "looked" names the files you checked for an answer. Do not do the work itself.`,
 	].join("\n");
+}
+
+/** A session's list file, and what it says. */
+export interface SavedList extends QuestionList {
+	/** The file as written, or null when there was none. */
+	readonly source: string | null;
+}
+
+/**
+ * Reads the list a session wrote (REQ-EVAL-90, -95).
+ *
+ * @param dir - The workspace.
+ * @param file - The list's workspace-relative path.
+ * @returns The file and its questions; a missing one is a problem, not an error.
+ */
+export async function readList(dir: string, file: string): Promise<SavedList> {
+	const source = await fs.readFile(path.join(dir, file), "utf8").catch(() => null);
+	if (source === null) return { source, questions: [], problem: "no list was written" };
+	return { source, ...parseQuestions(source) };
 }
 
 /** What a question-asking session produced. */
@@ -70,9 +89,7 @@ export async function runQuestionArm(
 			deny: opts.target.deny ?? [],
 			role: "asker",
 		});
-		const source = await fs.readFile(path.join(ws.dir, QUESTIONS_FILE), "utf8").catch(() => null);
-		const list =
-			source === null ? { questions: [], problem: "no list was written" } : parseQuestions(source);
+		const list = await readList(ws.dir, QUESTIONS_FILE);
 		return {
 			agent,
 			promptSha256: createHash("sha256").update(request).digest("hex"),
@@ -83,7 +100,7 @@ export async function runQuestionArm(
 				output: list.problem ?? "",
 			},
 			suspect: suspectCalls(agent.events, secretDirsOf(opts.target, opts.depsDir)),
-			source,
+			source: list.source,
 			questions: { asked: list.questions.length, problem: list.problem },
 		};
 	} finally {

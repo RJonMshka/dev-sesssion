@@ -172,7 +172,33 @@ export async function runCheckArm(
 	} finally {
 		await ws.cleanup();
 	}
-	// Fresh workspaces: whatever else the session wrote must not count.
+	const { original, rejectsEmpty } = await tryCheck(opts, source);
+	return {
+		agent,
+		promptSha256: createHash("sha256").update(request).digest("hex"),
+		tampered: [],
+		gate: original,
+		suspect: suspectCalls(agent.events, secretDirsOf(target, opts.depsDir)),
+		source,
+		check: { written: source !== null, rejectsEmpty },
+	};
+}
+
+/**
+ * Tries a check on the original code and on the starting repository
+ * (REQ-EVAL-82), in fresh workspaces: whatever else its session wrote must not
+ * count.
+ *
+ * @param opts - The target, task and its directories.
+ * @param source - The check, or null when none was written.
+ * @returns The verdict on the original, and whether it fails with the work missing.
+ * @throws {Error} If a workspace can't be built.
+ */
+export async function tryCheck(
+	opts: TargetDirs & { readonly target: EvalTarget; readonly task: AgentTask },
+	source: string | null,
+): Promise<{ readonly original: GateResult; readonly rejectsEmpty: boolean }> {
+	const { target, task } = opts;
 	const tryOn = async (remove: boolean): Promise<GateResult> => {
 		const fresh = await prepareTaskWorkspace(target, task, { ...opts, remove });
 		try {
@@ -182,15 +208,7 @@ export async function runCheckArm(
 		}
 	};
 	const [original, empty] = await Promise.all([tryOn(false), tryOn(true)]);
-	return {
-		agent,
-		promptSha256: createHash("sha256").update(request).digest("hex"),
-		tampered: [],
-		gate: original,
-		suspect: suspectCalls(agent.events, secretDirsOf(target, opts.depsDir)),
-		source,
-		check: { written: source !== null, rejectsEmpty: !empty.passed },
-	};
+	return { original, rejectsEmpty: !empty.passed };
 }
 
 /**

@@ -132,6 +132,13 @@ export const ASKER_FRAMING = [
 	"When the list is written, reply with a one-line summary and stop.",
 ].join(" ");
 
+/** What a check writer that also reports gaps is told (REQ-EVAL-94). */
+export const GAP_FRAMING = [
+	"You are working in an existing TypeScript project.",
+	"Match the conventions of its existing tests.",
+	"When both files are written, reply with a one-line summary and stop.",
+].join(" ");
+
 /**
  * Builds the opening message. Control gets the task line; bootstrap gets the
  * generated prompt, then the same task line.
@@ -182,8 +189,9 @@ export interface ColdAgentOptions {
 	 * what every arm is denied, with a shell for `tsc` and `vitest` only.
 	 * `asker` lists what a task leaves open (REQ-EVAL-89): file tools only, and
 	 * it may read the repository's own `CLAUDE.md`, which can settle a question.
+	 * `gap-reporter` does both (REQ-EVAL-94): the writer's shell, the asker's reading.
 	 */
-	readonly role?: "check-writer" | "asker";
+	readonly role?: "check-writer" | "asker" | "gap-reporter";
 	/** The CLI under test, put on a handoff agent's PATH (REQ-EVAL-74). Required in handoff. */
 	readonly shell?: AgentShell;
 }
@@ -210,20 +218,22 @@ function handoffSystemPrompt(claudeMd: string | null): string {
 export function coldAgentArgs(opts: ColdAgentOptions, claudeMd: string | null): string[] {
 	const handoff = opts.handoff === true;
 	const fixed = handoff ? AGENT_DENIED.filter((d) => !HANDOFF_ALLOWED.includes(d)) : AGENT_DENIED;
-	if (opts.role === "check-writer") {
+	const openClaudeMd = AGENT_DENIED.filter((d) => d !== "CLAUDE.md");
+	if (opts.role === "check-writer" || opts.role === "gap-reporter") {
+		const reports = opts.role === "gap-reporter";
 		return agentArgs({
 			prompt: opts.task,
 			tools: AGENT_TOOLS_HANDOFF,
-			deny: [...AGENT_DENIED, ...(opts.deny ?? [])],
+			deny: [...(reports ? openClaudeMd : AGENT_DENIED), ...(opts.deny ?? [])],
 			allow: CHECK_SHELL_ALLOW,
-			appendSystemPrompt: CHECK_FRAMING,
+			appendSystemPrompt: reports ? GAP_FRAMING : CHECK_FRAMING,
 		});
 	}
 	if (opts.role === "asker") {
 		return agentArgs({
 			prompt: opts.task,
 			tools: AGENT_TOOLS,
-			deny: [...AGENT_DENIED.filter((d) => d !== "CLAUDE.md"), ...(opts.deny ?? [])],
+			deny: [...openClaudeMd, ...(opts.deny ?? [])],
 			appendSystemPrompt: ASKER_FRAMING,
 		});
 	}
@@ -252,12 +262,13 @@ export async function runColdAgentTrace(opts: ColdAgentOptions): Promise<ClaudeR
 		? await fs.readFile(path.join(opts.workspaceDir, "CLAUDE.md"), "utf8").catch(() => null)
 		: null;
 	const args = coldAgentArgs(opts, claudeMd);
+	const shell = handoff || opts.role === "check-writer" || opts.role === "gap-reporter";
 	return await runClaude({
 		cwd: opts.workspaceDir,
 		args,
 		expected: {
 			model: AGENT_MODEL,
-			tools: handoff || opts.role === "check-writer" ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS,
+			tools: shell ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS,
 		},
 		maxTurns: opts.maxTurns ?? MAX_TURNS,
 		...(opts.shell === undefined ? {} : { shell: opts.shell }),

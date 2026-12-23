@@ -27,6 +27,8 @@
  *          whose final code is saved (REQ-EVAL-83)
  *        `pnpm eval:agent --mode score --target <file> --checks <run-ids> --shadow <run-ids>` — every
  *          saved check on every saved result; no model call (REQ-EVAL-84..86)
+ *        `pnpm eval:agent --mode gaps --target <file> --local [--only <task>,<task>]` — sessions that
+ *          write a check and then report what they left loose (REQ-EVAL-94..101)
  *        `pnpm eval:agent --mode questions --target <file> --local [--repeats 5]` — sessions that
  *          list what a task leaves open (REQ-EVAL-89, -90)
  *        `pnpm eval:agent --mode grade --target <file> --questions <run-ids>` — writes a worksheet
@@ -55,6 +57,8 @@ import {
 } from "./checks/judge.js";
 import { type ArmSummary, summarisePilot } from "./checks/pilot.js";
 import {
+	GAP_THRESHOLDS,
+	gradeGaps,
 	gradeQuestions,
 	parseQuestions,
 	QUESTION_THRESHOLDS,
@@ -63,11 +67,17 @@ import {
 } from "./checks/questions.js";
 import { adviseOnChecks, scorePairs, type Tally } from "./checks/shadow.js";
 import { newTypeErrors, verifyWorkspace } from "./checks/verification.js";
-import { type AgentOptions, parseAgentOptions, reportDir } from "./harness/agent-options.js";
+import {
+	type AgentOptions,
+	parseAgentOptions,
+	reportDir,
+	selectTasks,
+} from "./harness/agent-options.js";
 import type { WindowReport } from "./harness/claude-cli.js";
 import { listFiles, runColdAgent } from "./harness/cold-agent.js";
 import { readDefaultVersion } from "./harness/default-version.js";
 import { ensureFixtureDeps, linkDeps } from "./harness/fixture-deps.js";
+import { type GapArmResult, requestSha, runGapArm } from "./harness/gaps.js";
 import {
 	type InstalledCli,
 	installLocalCli,
@@ -228,6 +238,7 @@ async function main(): Promise<void> {
 	if (opts.mode === "shadow") return shadow(opts);
 	if (opts.mode === "score") return score(opts);
 	if (opts.mode === "questions") return questions(opts);
+	if (opts.mode === "gaps") return gaps(opts);
 	if (opts.mode === "grade") return grade(opts);
 	return fixture(opts);
 }
@@ -417,8 +428,7 @@ async function loadTarget(opts: AgentOptions): Promise<TargetContext> {
 	const target = await loadTargetFile(opts.target);
 	const dir = path.dirname(path.resolve(opts.target));
 	const all = await loadTasksFile(path.join(dir, `${target.id}.tasks.local.json`));
-	const tasks = opts.only === undefined ? all : all.filter((t) => t.id === opts.only);
-	if (tasks.length === 0) throw new Error(`no task with id ${String(opts.only)}`);
+	const tasks = selectTasks(all, opts.only);
 	const local = path.join(dir, `${target.id}.local`);
 	const depsDir = await ensureTargetDeps(
 		path.join(REPO_ROOT, "evals", ".cache", "targets"),
@@ -507,7 +517,9 @@ interface LoopMode {
 		entry: ScheduleEntry,
 		/** This run's record file; artifacts go beside it. */
 		file: string,
-	) => Promise<TaskArmResult | HandoffArmResult | CheckArmResult | QuestionArmResult>;
+	) => Promise<
+		TaskArmResult | HandoffArmResult | CheckArmResult | QuestionArmResult | GapArmResult
+	>;
 }
 
 /**
@@ -711,12 +723,8 @@ async function checks(opts: AgentOptions): Promise<void> {
 	});
 	const records = await readRecords(run.file);
 	log(`\n${String(records.length)}/${String(run.total)} checks recorded`);
-	for (const r of [...records].sort((a, b) => a.key.localeCompare(b.key))) {
-		const verdict = !r.check?.written
-			? "NOT WRITTEN"
-			: `${r.gatePassed ? "accepts" : "REJECTS"} the original · ${r.check.rejectsEmpty ? "fails" : "PASSES"} with the work missing`;
-		log(`${r.key.padEnd(24)} ${verdict}${suspectNote(r)}`);
-	}
+	for (const r of [...records].sort((a, b) => a.key.localeCompare(b.key)))
+		log(`${r.key.padEnd(24)} ${checkVerdict(r)}${suspectNote(r)}`);
 	const rejectOriginal = records.filter((r) => !r.gatePassed).length;
 	const advice = adviseOnChecks({ checks: records.length, rejectOriginal });
 	log(
@@ -755,6 +763,13 @@ async function shadow(opts: AgentOptions): Promise<void> {
 		const ticked = r.handoff?.ticked === true ? "ticked" : "not ticked";
 		log(`${r.key.padEnd(24)} gate ${r.gatePassed ? "PASS" : "FAIL"} · ${ticked}${suspectNote(r)}`);
 	}
+}
+
+/** What a record's check did on the original and with the work missing (REQ-EVAL-82). */
+function checkVerdict(r: TaskRunRecord): string {
+	if (r.check?.written !== true) return "NOT WRITTEN";
+	const empty = r.check.rejectsEmpty ? "fails" : "PASSES";
+	return `${r.gatePassed ? "accepts" : "REJECTS"} the original · ${empty} with the work missing`;
 }
 
 /** Flags a record whose agent may have seen the answer (REQ-EVAL-87). */
@@ -889,8 +904,85 @@ async function questions(opts: AgentOptions): Promise<void> {
 }
 
 /**
- * Grade mode: writes the worksheet on the first call, and grades its marks
- * after that. No model call (REQ-EVAL-91..93).
+ * Gaps mode: sessions that write a check, then report what they left loose
+ * (REQ-EVAL-94..96, -100).
+ *
+ * @param opts - Parsed options; `--target` is required.
+ * @returns Resolves once the loop ends and the summary is printed.
+ */
+async function gaps(opts: AgentOptions): Promise<void> {
+	const run = await scheduledRuns(opts, {
+		phase: "gaps",
+		arms: ["control"],
+		runOne: async (ctx, _cli, task, entry, file) => {
+			const r = await runGapArm({
+				target: ctx.target,
+				task,
+				...dirsOf(ctx),
+				secretDirs: [REPO_ROOT],
+				agent: runColdAgent,
+			});
+			if (r.source !== null)
+				await saveArtifact(artifactFile(file, task.id, entry.repeat, "check"), r.source);
+			if (r.list !== null)
+				await saveArtifact(artifactFile(file, task.id, entry.repeat, "questions"), r.list);
+			return r;
+		},
+	});
+	const records = await readRecords(run.file);
+	log(`\n${String(records.length)}/${String(run.total)} sessions recorded`);
+	for (const r of [...records].sort((a, b) => a.key.localeCompare(b.key))) {
+		const list = r.questions?.problem ?? `${String(r.questions?.asked ?? 0)} reported`;
+		log(`${r.key.padEnd(26)} ${list} · ${checkVerdict(r)}${suspectNote(r)}`);
+	}
+}
+
+/**
+ * Refuses gaps sessions sent another request than today's (REQ-EVAL-99).
+ *
+ * @param records - The records to grade.
+ * @param tasks - The target's tasks.
+ * @throws {Error} Naming the first session that differs.
+ */
+function requireSameRequest(records: readonly TaskRunRecord[], tasks: readonly AgentTask[]): void {
+	for (const r of records) {
+		const task = tasks.find((t) => t.id === r.task);
+		if (task === undefined || r.promptSha256 !== requestSha(task))
+			throw new Error(`${r.runId} ${r.key}: its request is not the one fixed for this trial`);
+	}
+}
+
+/**
+ * Reads the marks of one or more runs, writing a worksheet for each run that
+ * has none (REQ-EVAL-91).
+ *
+ * @param dir - The report directory.
+ * @param ids - The run ids.
+ * @param sheetFor - Renders one run's worksheet.
+ * @returns Every mark, or null when a worksheet was just written.
+ */
+async function marksOf(
+	dir: string,
+	ids: readonly string[],
+	sheetFor: (runId: string) => string,
+): Promise<Map<string, string | null> | null> {
+	const marks = new Map<string, string | null>();
+	let wrote = false;
+	for (const id of ids) {
+		const file = path.join(dir, `questions-${id}.md`);
+		const sheet = await fs.readFile(file, "utf8").catch(() => null);
+		if (sheet === null) {
+			await fs.writeFile(file, sheetFor(id), { encoding: "utf8", flag: "wx" });
+			log(`worksheet written: ${path.relative(REPO_ROOT, file)}`);
+			wrote = true;
+		} else for (const [k, v] of readMarks(sheet)) marks.set(k, v);
+	}
+	return wrote ? null : marks;
+}
+
+/**
+ * Grade mode: writes a run's worksheet on the first call, and grades the marks
+ * after that. No model call (REQ-EVAL-91..93, -97..99).
  *
  * @param opts - Parsed options; `--target` and `--questions` are required.
  * @returns Resolves once the worksheet or the grade is written.
@@ -907,26 +999,35 @@ async function grade(opts: AgentOptions): Promise<void> {
 			const file = artifactFile(recordsFile(dir, r.runId), r.task, r.repeat, "questions");
 			const readable = r.questions?.problem === null;
 			const list = readable ? parseQuestions(await fs.readFile(file, "utf8")).questions : [];
-			return { task: r.task, repeat: r.repeat, questions: list };
+			return { runId: r.runId, task: r.task, repeat: r.repeat, questions: list };
 		}),
 	);
+	const isGaps = records.some((r) => r.phase === "gaps");
+	if (isGaps && opts.only !== undefined)
+		throw new Error("gaps are graded over every task; drop --only");
+	if (isGaps) requireSameRequest(records, ctx.tasks);
 	const known = Object.fromEntries(ctx.tasks.map((t) => [t.id, t.knownQuestions ?? []]));
-	const sheet = path.join(dir, `questions-${ids}.md`);
-	const existing = await fs.readFile(sheet, "utf8").catch(() => null);
-	if (existing === null) {
-		await fs.writeFile(sheet, renderWorksheet(sessions, known), { encoding: "utf8", flag: "wx" });
-		log(`worksheet written: ${path.relative(REPO_ROOT, sheet)}\nmark it, then run this again`);
-		return;
-	}
-	const g = gradeQuestions(sessions, known, readMarks(existing));
+	const marks = await marksOf(dir, ids.split(","), (id) =>
+		renderWorksheet(
+			sessions.filter((s) => s.runId === id),
+			known,
+		),
+	);
+	if (marks === null) return log("mark it, then run this again");
+	const g = (isGaps ? gradeGaps : gradeQuestions)(sessions, known, marks);
+	const { maxNoise } = isGaps ? GAP_THRESHOLDS : QUESTION_THRESHOLDS;
 	for (const k of g.known)
 		log(
 			`${k.task}: ${k.id} asked in ${String(k.asked)}/${String(k.sessions)}${k.required ? " (required)" : ""}`,
 		);
 	log(
 		`${String(g.worth)} others worth asking · ${String(g.noise)} noise over ${String(g.sessions)} sessions` +
-			` (at most ${String(QUESTION_THRESHOLDS.maxNoise)} each) · ${String(g.unmarked)} unmarked`,
+			` (at most ${String(maxNoise)} each) · ${String(g.unmarked)} unmarked`,
 	);
+	if (isGaps) {
+		const rejected = records.filter((r) => !r.gatePassed).length;
+		log(`${String(rejected)}/${String(records.length)} checks reject the original (not graded)`);
+	}
 	log(`verdict: ${g.verdict}`);
 	await writeReport(opts, `agent-questions-${ids}.json`, { questions: ids, ...g });
 }

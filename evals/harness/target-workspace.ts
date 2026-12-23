@@ -101,6 +101,23 @@ async function loadGates(
 	return gates;
 }
 
+/** What vitest leaves in `node_modules`; its results file names every test run. */
+const TEST_CACHES = [".vite", ".vite-temp"];
+
+/**
+ * Drops what test runs left in the shared dependency cache (REQ-EVAL-102): a
+ * hidden gate's run would otherwise name it to the next session.
+ *
+ * @param cacheDir - The installed cache copy.
+ * @param links - Repo-relative `node_modules` paths.
+ * @returns Resolves once dropped; a path that is absent is fine.
+ */
+export async function clearTestCaches(cacheDir: string, links: readonly string[]): Promise<void> {
+	for (const rel of links)
+		for (const name of TEST_CACHES)
+			await fs.rm(path.join(cacheDir, rel, name), { recursive: true, force: true, maxRetries: 3 });
+}
+
 /**
  * Symlinks the target's cached `node_modules` dirs into a workspace.
  *
@@ -115,6 +132,7 @@ async function linkTargetDeps(
 	links: readonly string[],
 ): Promise<void> {
 	if (cacheDir === null) return;
+	await clearTestCaches(cacheDir, links);
 	for (const rel of links) {
 		const to = path.join(dir, rel);
 		await fs.rm(to, { recursive: true, force: true });

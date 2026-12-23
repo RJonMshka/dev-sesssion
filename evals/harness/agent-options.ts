@@ -5,6 +5,7 @@
  */
 
 import * as path from "node:path";
+import type { AgentTask } from "../types.js";
 
 /** The agent tier's modes. `fixture` is the original built-in-fixture ablation run. */
 const MODES = [
@@ -17,6 +18,7 @@ const MODES = [
 	"shadow",
 	"score",
 	"questions",
+	"gaps",
 	"grade",
 ] as const;
 
@@ -29,6 +31,7 @@ const DEFAULT_REPEATS: Partial<Record<AgentMode, number>> = {
 	checks: 5,
 	shadow: 5,
 	questions: 5,
+	gaps: 5,
 };
 
 /** Parsed options. */
@@ -39,6 +42,7 @@ export interface AgentOptions {
 	/** Pack and install the workspace build (REQ-EVAL-26). */
 	readonly local: boolean;
 	readonly target?: string;
+	/** Task ids, comma-separated (REQ-EVAL-101); one ablation id in fixture mode. */
 	readonly only?: string;
 	readonly tag?: string;
 	/** Runs per task and arm. */
@@ -51,7 +55,7 @@ export interface AgentOptions {
 	readonly checks?: string;
 	/** Score mode: the shadow run to use. */
 	readonly shadow?: string;
-	/** Grade mode: the questions runs to use (REQ-EVAL-91). */
+	/** Grade mode: the questions or gaps runs to use (REQ-EVAL-91). */
 	readonly questions?: string;
 }
 
@@ -120,6 +124,22 @@ export function parseAgentOptions(argv: readonly string[], defaultVersion: strin
 		seed: numberOf(argv, "--seed", 1, Number.isInteger),
 		pauseAt: numberOf(argv, "--pause-at", 0.7, (n) => n > 0 && n <= 1),
 	};
+}
+
+/**
+ * Picks the tasks `--only` names (REQ-EVAL-101).
+ *
+ * @param tasks - Every task of the target.
+ * @param only - Task ids, comma-separated, or undefined for all.
+ * @returns The tasks, in file order.
+ * @throws {Error} If an id names no task.
+ */
+export function selectTasks(tasks: readonly AgentTask[], only: string | undefined): AgentTask[] {
+	if (only === undefined) return [...tasks];
+	const ids = only.split(",");
+	const unknown = ids.filter((id) => !tasks.some((t) => t.id === id));
+	if (unknown.length > 0) throw new Error(`no task with id ${unknown.join(", ")}`);
+	return tasks.filter((t) => ids.includes(t.id));
 }
 
 /**

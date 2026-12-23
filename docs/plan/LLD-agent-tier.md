@@ -561,6 +561,134 @@ can change that, so the worksheet was left unmarked and grade mode still prints
 *If it passes*, the next step is to give the owner's answers to both the check
 writer and the implementer and rerun checks mode. That is not designed yet.
 
+### Reported gaps (added 2026-12-22)
+
+*Why.* Asked in the abstract, agents did not raise the point that mattered
+(0 of 5). Writing a check, 3 of 5 met the same point unprompted, in a comment.
+The idea: **the agent that writes the check also reports what it had to leave
+loose**, because writing the call is what exposes it. It came from the store,
+eventbus and api-client data, so those tasks cannot test it. This is the last
+trial of this direction. If it fails, the recommendation is to drop it.
+
+*Tasks.* None was used in any earlier run. They sit in a target file of their
+own, `devnexus-gaps`, pinned at the same commit, so the trial's task list is
+that file. What is open was fixed before any session, by searching the pinned
+tree and the plan with the task's files and its gate removed:
+
+| Task | Open | Evidence | Required |
+|---|---|---|---|
+| auth-provider | which accounts `login` accepts, and whether it refuses any | named only in the removed file and its withheld test; nothing calls `login`; ADR-006's sketch refuses nobody, `auth/types.ts` takes a password | yes |
+| auth-provider | whether `login` also writes the user to the shared store | ADR-003 makes the shell the only writer, ADR-006 fills the store at app start, the original writes it in `login` | no |
+| vue-adapter | how `bridgeSignalToRef` gets Vue's `ref` and `onScopeDispose` | no caller; `shared` does not depend on Vue, and the plan forbids importing it there; the React adapter imports React | yes |
+| ticker | at what values a metric turns degraded or critical | fixtures hold healthy metrics only; the one numeric limit, in `ServiceGrid`, is a service's uptime; the badge shows it to users | yes |
+| ticker | how often it ticks, and whether once at the start | its only caller passes no interval | no |
+| svelte-adapter | nothing known | the task gives one function's signature, the Vue adapter holds the other whole | control |
+
+Considered and left out: `auth/guards.ts` (`types/user.ts` settles which fields
+a user has, and the original checks fewer: HTTP 500 again), `formatBytes` (two
+files in the repository disagree), `http.utils.ts` (open points, but everyone
+would choose alike), `useIncidents` (needs Vue installed), the React adapter
+(needs a DOM). DevNexus has no second set this good.
+
+**REQ-EVAL-94**: While in gaps mode, the agent tier shall run one session per
+task and repeat that is asked for the check of REQ-EVAL-80 and then for a list of
+what it left loose. It shall not give the session the gate, the removed files,
+the known questions or a session, and shall let it read the repository's own
+`CLAUDE.md`, which can settle a point.
+
+**REQ-EVAL-95**: When a gaps session ends, the harness shall keep its check and
+its list as written. Where the list is missing or malformed, the record shall
+say so, and the session shall count as having reported nothing.
+
+**REQ-EVAL-96**: The harness shall try each gaps session's check as REQ-EVAL-82
+does, and shall report the results apart from the grade.
+
+**REQ-EVAL-97**: The grade of gaps sessions shall be `continue` only if the
+required questions were reported in at least 80% of their sessions taken
+together, each in at least 60% of its own task's, and `noise` averages at most
+one per session, both over all tasks and over the tasks with no known question.
+
+**REQ-EVAL-98**: While a question is unmarked, the grade of gaps sessions shall
+be `undecided`. Once all are marked, it shall be `stop` as soon as the sessions
+still to run could not reach REQ-EVAL-97, and otherwise `undecided` until every
+task in the tasks file has five sessions.
+
+**REQ-EVAL-99**: If a task has more than five gaps sessions, or a session's
+request differs from the one the harness would send now, then grade mode shall
+refuse. *Adding repeats or rewording after a result is a different trial.*
+
+**REQ-EVAL-100**: While in gaps mode, REQ-EVAL-87 shall also name each command
+that names this repository, which holds the gates and this table.
+
+**REQ-EVAL-101**: The agent tier shall accept several task ids in `--only`,
+separated by commas, and shall refuse an id no task has.
+
+**REQ-EVAL-102**: When the harness links the dependency cache into a workspace, it
+shall first drop what test runs left in it. *Found by the dry run: vitest keeps
+`node_modules/.vite/…/results.json`, which named every hidden test run so far,
+though not what it holds.*
+
+**REQ-EVAL-91** is amended: grade mode keeps one worksheet per run, so marks made
+after the first stage are not made again after the second.
+
+*The request, fixed.* The check request of REQ-EVAL-80, unchanged, then:
+
+```text
+When the test is finished, report what you had to leave loose. A place is loose when writing the test needed an answer that the task, the plan, the docs and the code do not settle, so you left it out, allowed several forms, or guessed. The project's owner will decide these before the work starts.
+
+The owner's time is short. List a place only if two competent people could build it differently and whoever uses the result would notice. An empty list is a good answer when nothing was loose.
+
+Write gaps.json in the project root: a JSON list of { "question": string, "options": string[], "looked": string }, where "question" is what the owner has to decide, "options" are the concrete answers you see, and "looked" names the files you checked for an answer.
+```
+
+There is no cap on the list: a cap of five was filled 14 times in 15 last time,
+and may have hidden something. The turn limit is 40, not 24: 4 of 15 checks
+sessions hit 24, and here that would lose the list, which is written last.
+
+*Pass marks, fixed.* 4 tasks × 5 sessions = 20.
+
+| | Pass | Fail |
+|---|---|---|
+| Required points reported | at most 3 missed of 15, and at most 2 on any task | otherwise |
+| Noise, all tasks | at most 20 items in 20 sessions | more |
+| Noise, control | at most 5 items in 5 sessions | more |
+
+Only the list counts. A point noted in a comment of the test but not reported is
+missed. A session that hit a limit, wrote no readable list, or saw an answer
+(REQ-EVAL-87, -100, read by a person) counts as missing its point.
+
+*Stages, and the stop rule.* First auth-provider and vue-adapter, ten sessions;
+the owner marks them. If the grade says `stop`, the other ten are not run.
+Otherwise ticker and svelte-adapter follow, with nothing changed between.
+
+*What this can and cannot show.*
+
+| If agents truly report such a point | chance the required mark is met |
+|---|---|
+| 50% of the time | 2% |
+| 70% | 29% |
+| 80% | 63% |
+| 90% | 94% |
+
+So it separates "about half the time" from "nearly always", and not 70% from
+80%. Even 15 of 15 leaves a true rate as low as 78% possible, and sessions on one
+task are not independent, so the real uncertainty is wider. The mark is still 80%,
+but taken over three points: asking 4 of 5 on each would fail an idea that works
+90% of the time in 22% of trials, against 6% here.
+
+- It covers three points from one TypeScript repository and one model. Each was
+  chosen by someone who knew the idea, and two of them have to be settled to
+  write any call at all. A pass says nothing of points a test does not touch.
+- The known points were found by a person. Real ones nobody listed show up only
+  as `worth`.
+- One person marks, seeing the known points.
+- It does not show that answers make better code, or that the checks are good.
+  The share that reject the original is printed beside the grade: a check can
+  only be repaired once the owner has answered, so it is not a pass mark.
+
+*If it passes*, the next step is to feed the owner's answers to the check writer
+and the implementer. *If it fails*, stop: no rewording, no added sessions.
+
 **REQ-EVAL-58** is amended (2026-11-04): smoke shall also run a session with
 the handoff shell over a stand-in CLI, and report pass only if both
 `dev-sesssion` and `npx dev-sesssion` reached the stand-in, a `node` command
@@ -1392,6 +1520,7 @@ It is the measurement.
 | REQ-EVAL-73 | unit + smoke | Handoff `agentArgs`: tools include Bash, `permissions.allow` holds exactly the write rules plus `Bash(dev-sesssion:*)` and `Bash(npx dev-sesssion:*)`; outside handoff no Bash and no Bash rule. `StreamTrace` over the 2.1.318 probe: both CLI calls ok, `cat secret.txt` and the `&&` form refused. Live behaviour is re-checked by `--mode smoke` |
 | REQ-EVAL-79..88 | unit | `shadow.test.ts`: toy git repos and scripted agents. Also run by hand on DevNexus (2026-12-22), with the original code and an empty change as two "sessions" and the gate as the check: every gate verdict reproduced, original accepted, empty rejected, on all three tasks |
 | REQ-EVAL-89..93 | unit | `questions.test.ts`: toy git repos and scripted agents. Also run by hand on DevNexus (2026-12-22) with a scripted agent: no gate, removed file or known question visible in any workspace, and the worksheet and grade read back |
+| REQ-EVAL-94..102 | unit | `gaps.test.ts`: toy git repos and scripted agents; the request is compared with the text in this file. Also run on DevNexus (2026-12-22) with a scripted agent: no gate, removed file, known question or answer in any of the four workspaces |
 | REQ-EVAL-74 | unit + smoke | `childEnv` with a shell puts its `bin` first on `PATH`, sets `NPM_CONFIG_PREFIX` and `NPM_CONFIG_OFFLINE=true`; without one, the allowlist only. Smoke's stand-in CLI is reached through `npx` |
 | REQ-EVAL-75 | unit | A Bash tool_use event in a stream → the event's `command` is the input command; a Read event has none |
 | REQ-EVAL-76 | unit | No runs → `handoff-1`. `handoff-1..4` all complete → `handoff-5`. `handoff-4` matching and pending → `handoff-4`. `handoff-4` pending but a different `cliVersion` → `handoff-5` |
