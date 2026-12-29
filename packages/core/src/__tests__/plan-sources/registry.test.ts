@@ -93,6 +93,21 @@ describe("plan source registry — registration", () => {
 		);
 	});
 
+	it("refuses a source that gives two chunks one id (REQ-PS-23)", () => {
+		const chunk = { chunk_id: 1, title: "a", depends_on: [], tasks: [] };
+		registerPlanSource({
+			name: "twins",
+			displayName: "Twins",
+			detect: () => ({ confidence: 1, reason: "test" }),
+			parse: () => ({ chunks: [chunk, { ...chunk, title: "b" }], excluded: [], warnings: [] }),
+		});
+		try {
+			expect(() => parsePlan("anything")).toThrow(/two chunks the id 1/);
+		} finally {
+			unregisterPlanSource("twins");
+		}
+	});
+
 	it("rejects a name that is already registered (REQ-PS-17)", () => {
 		register(stubSource("stub-dupe", 0.7));
 

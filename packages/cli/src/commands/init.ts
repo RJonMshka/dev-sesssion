@@ -189,7 +189,8 @@ export async function runInit(options: InitOptions): Promise<void> {
 	// Phase 3b: where the session starts. Checked before anything else is
 	// written, so a bad --chunk leaves no SESSION_STATE.md (REQ-RUN-30).
 	const startChunk = options.chunk ?? (await askStartChunk(chunks, options.yes));
-	const { completedIds } = PlanChunkManager.startAt(chunks, startChunk);
+	const { active, completedIds } = PlanChunkManager.startAt(chunks, startChunk);
+	log.info(startNote(active, completedIds.length, startChunk !== undefined));
 	// Chunks behind the user tag nothing (REQ-RUN-29).
 	const openChunks = chunks.filter((c) => !completedIds.includes(c.chunk_id));
 
@@ -465,11 +466,25 @@ function ensureSessionDir(options: InitOptions): ValidatedPath {
 }
 
 /**
+ * Says where the session starts, and why when the plan decided it (REQ-RUN-41).
+ *
+ * @param active - The chunk the session starts at.
+ * @param earlier - How many chunks come before it.
+ * @param chosen - Whether the user named the chunk.
+ * @returns One line.
+ */
+function startNote(active: PlanChunk, earlier: number, chosen: boolean): string {
+	const where = `Starting at chunk ${String(active.chunk_id)} (${active.title})`;
+	if (chosen || earlier === 0) return `${where}.`;
+	return `${where}: the plan marks the ${earlier === 1 ? "one" : String(earlier)} before it done. Use --chunk to start elsewhere.`;
+}
+
+/**
  * Asks which chunk to start at, when there is a choice to make (REQ-RUN-31).
  *
  * @param chunks - The plan's chunks.
  * @param yes - Whether prompts are skipped.
- * @returns The chosen id, or `undefined` for the default (lowest-numbered).
+ * @returns The chosen id, or `undefined` for the default (the first with work left).
  * @throws {CliError} If the user cancels.
  */
 async function askStartChunk(
@@ -484,7 +499,7 @@ async function askStartChunk(
 			value: c.chunk_id,
 			label: `${String(c.chunk_id)}. ${c.title}`,
 		})),
-		initialValue: ordered[0]?.chunk_id,
+		initialValue: PlanChunkManager.startAt(chunks).active.chunk_id,
 	});
 	if (isCancel(choice)) {
 		cancel("Init cancelled.");

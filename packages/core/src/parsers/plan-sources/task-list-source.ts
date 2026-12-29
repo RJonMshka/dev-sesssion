@@ -9,34 +9,15 @@
  * @packageDocumentation
  */
 
-import type { PlanChunk, Task } from "../../schemas/index.js";
+import type { PlanChunk } from "../../schemas/index.js";
 import { extractBrief } from "./brief.js";
 import { extractFileRefs } from "./file-refs.js";
-import { parseHeading, parseTaskLine, scanLines } from "./markdown-utils.js";
+import { parseHeading, scanLines } from "./markdown-utils.js";
+import { checkboxTasks } from "./tasks.js";
 import type { PlanParseResult, PlanSource, PlanSourceDetection } from "./types.js";
 
 /** Title used for the single chunk a bare checklist produces. */
 const SINGLE_CHUNK_TITLE = "Tasks";
-
-/**
- * Collect every task in a document, ignoring fenced code blocks.
- *
- * @param content - The raw plan document.
- * @returns The tasks, in document order.
- */
-function collectTasks(content: string): Task[] {
-	const tasks: Task[] = [];
-	for (const line of scanLines(content)) {
-		if (line.inFence) {
-			continue;
-		}
-		const task = parseTaskLine(line.trimmed);
-		if (task !== undefined) {
-			tasks.push(task);
-		}
-	}
-	return tasks;
-}
 
 /**
  * Whether the document contains any heading outside a fenced code block.
@@ -57,12 +38,13 @@ function hasHeadings(content: string): boolean {
  * @returns One chunk holding every task, or no chunks if there are none.
  */
 function parse(content: string): PlanParseResult {
-	const tasks = collectTasks(content);
+	const document = scanLines(content);
+	const { tasks, taskLines } = checkboxTasks(document);
 	if (tasks.length === 0) {
 		return { chunks: [], excluded: [], warnings: [] };
 	}
 
-	const lines = scanLines(content);
+	const lines = document.filter((l) => !taskLines.has(l));
 	const files = extractFileRefs(lines);
 	const brief = extractBrief(lines);
 	const chunk: PlanChunk = {
@@ -74,7 +56,12 @@ function parse(content: string): PlanParseResult {
 		...(brief !== undefined ? { brief } : {}),
 	};
 
-	return { chunks: [chunk], excluded: [], warnings: [] };
+	return {
+		chunks: [chunk],
+		excluded: [],
+		warnings: [],
+		taskOrigins: new Map([[chunk.chunk_id, "checkboxes"]]),
+	};
 }
 
 /**
@@ -91,7 +78,7 @@ function detect(content: string): PlanSourceDetection {
 		return { confidence: 0, reason: "document has headings" };
 	}
 
-	const taskCount = collectTasks(content).length;
+	const taskCount = checkboxTasks(scanLines(content)).tasks.length;
 	return taskCount > 0
 		? { confidence: 0.5, reason: `${taskCount} task(s), no headings` }
 		: { confidence: 0, reason: "no tasks" };

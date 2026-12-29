@@ -93,13 +93,13 @@ describe("PlanParser", () => {
 			expect(chunks[1]?.chunk_id).toBe(2);
 		});
 
-		it("handles empty sections", () => {
+		it("makes an empty section its own task (REQ-PS-35)", () => {
 			const plan = "## Chunk 1 — Empty\n\n## Chunk 2 — Also empty\n";
 			const chunks = PlanParser.fromMarkdown(plan);
 
 			expect(chunks).toHaveLength(2);
-			expect(chunks[0]?.tasks).toEqual([]);
-			expect(chunks[1]?.tasks).toEqual([]);
+			expect(chunks[0]?.tasks).toEqual([{ text: "Empty", status: "todo" }]);
+			expect(chunks[1]?.tasks).toEqual([{ text: "Also empty", status: "todo" }]);
 		});
 
 		it("throws ParseError for empty content", () => {

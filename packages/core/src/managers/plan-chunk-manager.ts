@@ -221,12 +221,12 @@ export const PlanChunkManager = {
 	},
 
 	/**
-	 * Chooses where a new session starts (LLD-first-run.md, REQ-RUN-27, -28, -30).
+	 * Chooses where a new session starts (LLD-first-run.md, REQ-RUN-27, -28, -30, -40).
 	 *
 	 * "Earlier" means a lower id, not an earlier position in the document.
 	 *
 	 * @param chunks - The plan's chunks.
-	 * @param chunkId - The chunk to start at; the lowest-numbered when omitted.
+	 * @param chunkId - The chunk to start at; when omitted, the lowest-numbered with work left, or the last if none has.
 	 * @returns The active chunk, and the ids of every chunk below it.
 	 * @throws {CliError} If the plan has no chunks, or none with `chunkId`.
 	 */
@@ -239,7 +239,10 @@ export const PlanChunkManager = {
 		if (first === undefined) {
 			throw new CliError({ message: "The plan has no chunks to start at." });
 		}
-		const active = chunkId === undefined ? first : ordered.find((c) => c.chunk_id === chunkId);
+		const active =
+			chunkId === undefined
+				? (ordered.find((c) => !PlanChunkManager.isComplete(c)) ?? ordered.at(-1) ?? first)
+				: ordered.find((c) => c.chunk_id === chunkId);
 		if (active === undefined) {
 			const ids = ordered.map((c) => String(c.chunk_id)).join(", ");
 			throw new CliError({

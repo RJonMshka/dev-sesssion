@@ -54,6 +54,18 @@ function makeChunk(overrides?: Partial<PlanChunk>): PlanChunk {
 }
 
 describe("formatCompletedChunksSummary", () => {
+	it("keeps fractional chunk ids, and calls only whole runs a range (REQ-PS-41)", () => {
+		const done = (...ids: number[]) =>
+			formatCompletedChunksSummary({
+				completed_chunks: Object.fromEntries(ids.map((id) => [String(id), {}])),
+			} as unknown as Parameters<typeof formatCompletedChunksSummary>[0]);
+
+		expect(done(2.5)).toBe("Chunk 2.5 done.");
+		expect(done(1, 2, 2.5, 3)).toBe("Chunks 1, 2, 2.5, 3 done.");
+		expect(done(1, 2.5, 3)).toBe("Chunks 1, 2.5, 3 done.");
+		expect(done(1, 2, 3)).toBe("Chunks 1-3 done.");
+	});
+
 	it("returns empty string for no completed chunks", () => {
 		const state = makeState({ completed_chunks: {} });
 		expect(formatCompletedChunksSummary(state)).toBe("");

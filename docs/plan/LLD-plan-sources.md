@@ -189,6 +189,98 @@ A `Tasks` subheading that holds a checkbox keeps today's behaviour, so every
 plan written in the documented `- [ ]` shape parses as before, including the
 live fixtures (`docs/archive/PLAN.md` puts its checkboxes under `### Tasks`).
 
+### Plans people write (`PS`, added 2026-12-28)
+
+Every rule above was tested on this repo's own plans and on DevNexus. Run over
+the plan files of 13 real projects (23 documents, DevNexus among them), `plan
+check` passed **one**. What went wrong, with the shipped 3.1.0 behaviour:
+
+| Shape | Seen in | What happened |
+|---|---|---|
+| `## Phase N` holding `### Step 1`, `### Step 2` that restart | common; reproduced | Steps outnumber phases, so steps become chunks 1, 2, 1, 2. `PLAN_1.md` is written twice and the first is **lost**, silently, exit 0 |
+| `### Phase 0..5` and, later, `### 1.`..`### 10.` coding rules | a C++ plugin | Same loss: the state says "ONNX harness", `PLAN_1.md` says "Naming Conventions" |
+| `## 1. Thesis`..`## 9.` with `### Phase 0..4` under one of them | 2 projects | The prose sections become the chunks; the phases don't |
+| `### M0.`, `### M1 —`, `V1.1 —`, `Workstream A:` | 4 projects | Not a position, so one giant "Milestones" chunk, or "Risks" as a chunk |
+| `**M0 — Skeleton**` as a line of its own | 1 project | Not a heading at all |
+| `**Deliverables:**` then bullets | 2 projects | 0 tasks |
+| A table with a `Task` column | 1 project | 0 tasks |
+| `### Task 1 — …` subheadings | 1 project | 0 tasks |
+| Bullets only, or prose only | 3 projects | 0 tasks |
+| `- [~]` | 2 projects | Task dropped |
+| A task wrapped over several lines | 1 project | Text cut mid-sentence |
+| Phases 1–6 ticked off already | 4 projects | Session starts at chunk 1: "12/12 done" |
+
+A chunk with 0 tasks gives a prompt with no `Next` line, so the agent has
+nothing to do and nothing to tick.
+
+**Choosing the headings**
+
+- **REQ-PS-23** — If two chunks of a plan would get the same id, then the
+  registry shall fail rather than return them.
+- **REQ-PS-24** — Where headings of one depth carry two numberings that overlap,
+  the heading source shall treat them as separate groups and split on one.
+- **REQ-PS-25** — Where a group of numbered headings sits inside sections of
+  another, the heading source shall split on the inner group only if every
+  outer section with content holds one of them and no inner number repeats.
+- **REQ-PS-26** — Where one group names a unit of work (`Phase`, `Milestone`,
+  `Sprint`, `Chunk`, `Stage`, `Workstream`, or a letter code) and another is
+  bare numbers, the heading source shall split on the first, unless it holds
+  half or less of the tasks the other does.
+- **REQ-PS-27** — The heading source shall read a letter code (`M1.`, `V1.1 —`)
+  and a lettered noun (`Workstream A:`) as declared positions.
+- **REQ-PS-28** — Where no heading declares a position, the heading source shall
+  read a line that is bold from end to end and declares one as a heading.
+
+**Numbering**
+
+- **REQ-PS-29** — If the chosen headings' positions repeat, or are letters, or
+  mix letter codes, then the heading source shall number the chunks in document
+  order, keep each whole heading as the title, and warn that it did.
+- **REQ-PS-30** — While numbering in document order under REQ-PS-29, the heading
+  source shall also keep each unnumbered section that holds tasks as a chunk.
+
+**Tasks**
+
+- **REQ-PS-31** — The parser shall read `[~]` and `[/]` as in progress, and a
+  checkbox after `+` or a list number as a checkbox.
+- **REQ-PS-32** — When a task's text continues on indented lines beneath it, the
+  parser shall join them to the task.
+- **REQ-PS-33** — Where a section has no checkbox, the heading source shall take
+  its tasks from the first of these it holds: a list under a `Tasks`,
+  `Deliverables`, `Steps` or `To do` label; `Task N` subheadings; a table with a
+  `Task` column; or a body that is nothing but a list.
+- **REQ-PS-34** — Where a task table has a `Status` column, the heading source
+  shall read each task's status from it.
+- **REQ-PS-35** — Where a numbered chunk named by a noun or letter code holds
+  none of those, the heading source shall make the chunk its own single task.
+- **REQ-PS-36** — Where a chunk's heading ends in a completion mark (`✓`, `✅`,
+  `DONE`, `COMPLETE`), tasks read under REQ-PS-33 without a status, and the
+  task of REQ-PS-35, shall be done.
+- **REQ-PS-37** — `plan check` shall say where each chunk's tasks came from.
+
+**Other**
+
+- **REQ-PS-38** — The heading source shall read `**Depends on:** Sprint 1` as it
+  reads `Depends on: Sprint 1`.
+
+- **REQ-PS-39** — If every task of an excluded section is done, then `init` shall
+  not warn about it and `plan check` shall not fail for it.
+
+- **REQ-PS-40** — When a chunk's section is excluded because its id cannot be
+  stored, its tasks shall be counted by the rules of REQ-PS-33, so that work
+  listed without checkboxes is not lost unreported.
+
+- **REQ-PS-41** — Every place that reads a chunk id back shall keep its fraction:
+  chunk 2.5 is not chunk 2.
+
+REQ-PS-9 is amended by REQ-PS-30, REQ-PS-4 by REQ-PS-24..26. REQ-ORC-10 stands:
+a chunk whose only task is itself (REQ-PS-35) still fails `plan check`, because
+an agent writing a plan should list tasks. `init` accepts it.
+
+**Left for the owner: Phase 0.** 9 of the 13 projects start at 0, and
+REQ-PS-8 drops it. It cannot be chunk 0: `FILE_INDEX.md` uses tag 0 for "always
+include". See "Phase 0" under Out of scope.
+
 ---
 
 ## Design
@@ -384,6 +476,36 @@ is called with `{ keepCheckboxes: true }`, so `### Definition of Done` and its
 items survive into `PLAN_N.md`'s brief. No schema changes: tasks are the same
 `Task` shape, and the brief is the same string.
 
+### Choosing among numberings (REQ-PS-24..28)
+
+`positions.ts` reads a heading into `{ kind, noun, label, value, title }`, where
+`kind` is `noun`, `code` or `bare`. `groups.ts` then:
+
+1. Groups headings by depth and by noun, `code`, or `bare`. Two groups at one
+   depth join when they share a parent heading and no label repeats, so
+   `## Chunk 1`, `## Milestone 2`, `## Phase 3` stay one plan (as before).
+2. Drops groups holding half or less of the most tasks any group holds. A
+   section of plain bullets, or one that lists nothing, counts as one.
+3. Drops groups with repeated labels, if any group has none.
+4. Keeps the groups that name work: at least two headings with a strong noun,
+   else at least two with a code (`L1 — Scanner` is as often a part of the
+   design as a milestone). `Step` and `Part` are weak: they subdivide as
+   often as they plan.
+5. Takes the shallowest, then moves to a deeper group only when it has more
+   headings and every section with content of the current one holds at least one.
+
+The old rule, "most declaring headings", is what is left when one group exists.
+
+### Where tasks come from (REQ-PS-31..36)
+
+`tasks.ts` returns `{ tasks, origin }`. Order: numbered `Tasks` list
+(REQ-PS-21), checkboxes, labelled list, `Task N` headings, table, list-only
+body, whole chunk. The first that yields a task wins, so a plan with checkboxes
+reads as before. Everything but checkboxes stays in the brief too.
+
+`PlanParseResult` gains an optional `taskOrigins` map, so a source registered out
+of tree still compiles. Nothing about the origin is written to `.session/`.
+
 ### Detection heuristics
 
 | Source | Confidence |
@@ -419,6 +541,11 @@ API in `docs/API.md` — and becomes a thin delegate to `parsePlan(content).resu
 | REQ-PS-14 | `plan-sources/task-list-source.test.ts` | unit |
 | REQ-PS-15 | `split-plan.test.ts` → "zero chunks" | unit |
 | REQ-PS-16, 17 | `plan-sources/registry.test.ts` → "registration" | unit |
+| REQ-PS-23 | `registry.test.ts`; property test over generated plans: ids are unique | unit |
+| REQ-PS-24..30, 38 | `plan-sources/real-plans.test.ts`, one document per row of the table above, shaped like the real one | unit |
+| REQ-PS-31..36 | `plan-sources/tasks.test.ts` | unit |
+| REQ-PS-37 | `check.test.ts`, `plan-check.e2e.test.ts` | unit, e2e |
+| REQ-PS-23, 25 | `tests/e2e/real-plans.e2e.test.ts`: phases with restarting steps through the built `init`; every task reaches a `PLAN_N.md` | e2e |
 | all PS | `tests/plan-dialects.integration.test.ts` | integration |
 | REQ-PS-4, 6, 9 | `tests/e2e/split-plan.e2e.test.ts` | e2e |
 | REQ-PS-21, 22 | `plan-sources/heading-source.test.ts` → "numbered task lists": numbered `### Tasks` + `### Definition of Done` checkboxes → numbered items are the tasks, brief keeps the checkboxes; a `### Tasks` with a checkbox → checkboxes as before; nested numbered items are not tasks; a numbered list inside a fence is not | unit |
@@ -446,6 +573,10 @@ chunk ids it produces today.
   task-list source and becomes one chunk holding every task. Same for
   `##Chunk 1` written without the space, which `HEADING_RE` still does not
   match.
+- **Phase 0 (2026-12-28).** Still dropped with a warning. Options: a fractional
+  id such as 0.5 (keeps every other id, needs `chunk_id` relaxed from ≥ 1 to > 0
+  in the protocol), or shifting every id by one (no protocol change, but
+  "Phase 2" becomes chunk 3). Recommended: 0.5.
 - **Chunk id 0.** `PlanChunkSchema.chunk_id` is unchanged at
   `z.number().min(1)`, so REQ-PS-8 reports these rather than representing them.
 - **Alphanumeric ids (`13a`).** Still unrepresentable, and the HLD's "no

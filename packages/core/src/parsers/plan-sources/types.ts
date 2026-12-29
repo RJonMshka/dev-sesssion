@@ -23,7 +23,20 @@ export type ExclusionReason =
 	/** The document declares positions and this section declared none. */
 	| "no-position-declared"
 	/** The declared position cannot be represented as a `chunk_id`. */
-	| "unrepresentable-id";
+	| "unrepresentable-id"
+	/** The section belongs to another numbering than the chunks do. */
+	| "other-numbering";
+
+/** What a chunk's tasks were read from (REQ-PS-33, -35, -37). */
+export type TaskOrigin =
+	| "checkboxes"
+	| "numbered-list"
+	| "labelled-list"
+	| "task-headings"
+	| "table"
+	| "list"
+	/** The section lists no tasks, so the chunk is its own one task. */
+	| "whole-chunk";
 
 /** A heading section that was recognized but deliberately not turned into a chunk. */
 export interface ExcludedSection {
@@ -33,6 +46,8 @@ export interface ExcludedSection {
 	readonly line: number;
 	/** How many task checkboxes the excluded section contained. */
 	readonly taskCount: number;
+	/** How many of them are not done; a source may omit it (REQ-PS-39). */
+	readonly openTaskCount?: number;
 	/** Why the section was excluded. */
 	readonly reason: ExclusionReason;
 }
@@ -45,6 +60,8 @@ export interface PlanParseResult {
 	readonly excluded: readonly ExcludedSection[];
 	/** Non-fatal problems, such as dependencies on undefined chunk ids. */
 	readonly warnings: readonly string[];
+	/** What each chunk's tasks were read from, by chunk id; a source may omit it. */
+	readonly taskOrigins?: ReadonlyMap<number, TaskOrigin>;
 }
 
 /**

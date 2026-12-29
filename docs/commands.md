@@ -27,7 +27,7 @@ dev-sesssion init [options]
 |---|---|
 | `--team` | Enable team mode (auto-patches `.gitignore` + `.gitattributes`) |
 | `--max-files <n>` | Cap the number of files indexed, in `FILE_INDEX.md` and the ai-index (useful for large repos) |
-| `--chunk <id>` | Start at this chunk instead of the lowest-numbered. Lower-numbered chunks are recorded in `completed_chunks` (dated today, task statuses untouched) and get no files tagged. An id the plan does not define is an error, listing the ids it does. Without `--yes`, init asks |
+| `--chunk <id>` | Start at this chunk. By default `init` starts at the lowest-numbered chunk with work left, or the last if all are done, and says so. Lower-numbered chunks are recorded in `completed_chunks` (dated today, task statuses untouched) and get no files tagged. An id the plan does not define is an error, listing the ids it does. Without `--yes`, init asks |
 | `--plan <file>` | Read this plan instead of looking for `PLAN.md` and `docs/PLAN.md`. The path is relative to the project root; one that leads outside it is refused (exit 3) before anything is written. Use it when `PLAN.md` already holds something else, such as a spec or a roadmap |
 | `--fresh` | Start over an existing session. The current `.session/` contents are first moved to `.session/backups/<UTC time>/`, which git ignores. Without it, `init --yes` on a project that is already set up changes nothing and exits 0; without `--yes`, init asks |
 
@@ -51,7 +51,7 @@ dev-sesssion init [options]
    file by hand with `index add`
    - Each chunk's `PLAN_N.md` keeps the paths it named (`files`) and the rest of
      its section — goal, numbered steps, file list — as `brief`. The prompt points
-     at it with a `Plan:` line. Checkboxes remain the tracked tasks
+     at it with a `Plan:` line
    - Paths the active chunk names that are not on disk yet go on a
      `Not on disk yet:` line, and the existing files beside them are loaded as
      summaries (not written to `FILE_INDEX.md`)
@@ -80,10 +80,26 @@ chunks the plan does not define.
 
 **Exit code:** `0` when the plan yields chunks and `init` would drop no task;
 `1` when it yields none, no format recognizes it, a skipped section holds
-tasks, or a chunk has no tasks. A skipped section with no tasks (an
-`## Overview`) does not fail it. Tasks are `- [ ]` checkboxes; plain `*` or `-`
-bullets are not read as tasks, and a chunk made only of them is named in a
-warning, since `advance` would have nothing to check.
+tasks that are not done, or a chunk lists no tasks. A skipped section with no
+open tasks (an `## Overview`, a finished `## Phase 0`) does not fail it.
+
+**Which headings are chunks.** Headings that declare a position: `Phase 3`,
+`Chunk 2.5`, `M1.`, `Workstream A:`, `4. Auth`, or a whole line in bold when no
+heading has one. When a document has several numberings (phases, the steps in
+them, a numbered list of rules), the one that names work wins. If its numbers
+repeat or are letters, chunks are numbered in document order, keep the full
+heading as their title, and a warning says so. Ids start at 1, so a `Phase 0` is
+skipped and reported.
+
+**What is a task.** `- [ ]` checkboxes, also with `*`, `+` or `1.` markers, and
+`[~]` or `[/]` for in progress. A section with none is read from the first of
+these it has: a list under a `Tasks`, `Deliverables`, `Steps` or `To do` label;
+`Task N` subheadings; a table with a `Task` column (and `Status`, if present); a
+body that is only a list. A numbered list under a `Tasks` heading is the task
+list even beside checkboxes, which are then done criteria. The report says which
+form was used (`tasksFrom`). A phase that lists nothing becomes one task, its own
+title, and still fails the check, since `advance` can only take your word for it.
+Checkboxes are the clearest form.
 
 **`--json`** prints one document and nothing else:
 
@@ -96,7 +112,7 @@ warning, since `advance` would have nothing to check.
     { "name": "task-list", "confidence": 0, "reason": "document has headings" }
   ],
   "chunks": [
-    { "id": 1, "title": "Client", "taskCount": 1, "hasBrief": true, "namedPaths": ["src/client.ts"] }
+    { "id": 1, "title": "Client", "taskCount": 1, "tasksFrom": "checkboxes", "hasBrief": true, "namedPaths": ["src/client.ts"] }
   ],
   "excluded": [],
   "warnings": []

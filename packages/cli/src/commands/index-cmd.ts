@@ -406,7 +406,7 @@ export async function runIndexAdd(options: IndexAddOptions): Promise<void> {
 			throw new CliError({ message: "Index add cancelled by user." });
 		}
 
-		chunkTags = (chunkResult as string[]).map((v) => Number.parseInt(v, 10));
+		chunkTags = (chunkResult as string[]).map((v) => Number.parseFloat(v));
 
 		const purposeResult = await text({
 			message: "Purpose description:",

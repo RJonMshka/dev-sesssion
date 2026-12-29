@@ -86,7 +86,10 @@ describe("PlanParser — property-based tests", () => {
 					expect(got.depends_on).toEqual(chunk.depends_on);
 					expect(got.est_sessions).toBe(chunk.est_sessions);
 					expect(got.tasks.map((t) => ({ text: t.text, status: t.status }))).toEqual(
-						chunk.tasks.map((t) => ({ text: t.text, status: t.status })),
+						// A chunk that lists nothing comes back as its own task (REQ-PS-35).
+						chunk.tasks.length > 0
+							? chunk.tasks.map((t) => ({ text: t.text, status: t.status }))
+							: [{ text: chunk.title, status: expect.any(String) }],
 					);
 				}),
 				{ numRuns: RUNS },

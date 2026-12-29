@@ -9,7 +9,13 @@
  */
 
 import { log } from "@clack/prompts";
-import { checkPlanFile, describeExclusion, type PlanCheckReport } from "@dev-session/core";
+import {
+	checkPlanFile,
+	describeExclusion,
+	describeTasks,
+	losesWork,
+	type PlanCheckReport,
+} from "@dev-session/core";
 import type { Command } from "commander";
 import { handleError } from "../utils/error-handler.js";
 
@@ -45,12 +51,12 @@ function renderReport(report: PlanCheckReport): void {
 		const brief = c.hasBrief ? "" : ", no goal or steps";
 		const files = c.namedPaths.length > 0 ? ` — ${c.namedPaths.join(", ")}` : "";
 		log.message(
-			`  ${c.id}. ${c.title} (${c.taskCount} task${c.taskCount === 1 ? "" : "s"}${brief})${files}`,
+			`  ${c.id}. ${c.title} (${describeTasks(c.taskCount, c.tasksFrom)}${brief})${files}`,
 		);
 	}
 	for (const e of report.excluded) {
 		const line = `Skipped "${e.heading}" (line ${e.line}, ${e.taskCount} task${e.taskCount === 1 ? "" : "s"}) — ${describeExclusion(e.reason)}`;
-		if (e.taskCount > 0) log.warn(line);
+		if (losesWork(e)) log.warn(line);
 		else log.message(`  ${line}`);
 	}
 	for (const w of report.warnings) log.warn(w);
@@ -60,9 +66,9 @@ function renderReport(report: PlanCheckReport): void {
 		log.success(
 			`${report.chunks.length} chunk${report.chunks.length === 1 ? "" : "s"}; init will read this plan.`,
 		);
-	else if (report.excluded.some((e) => e.taskCount > 0))
+	else if (report.excluded.some(losesWork))
 		log.error("init would drop the tasks above. Give each of those sections a chunk number.");
-	else log.error("A chunk with no tasks would be passed by advance at once. Add tasks to each.");
+	else log.error("Some chunks list no tasks (above). Add tasks to each.");
 }
 
 /**

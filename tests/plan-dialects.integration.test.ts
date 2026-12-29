@@ -199,9 +199,17 @@ describe("this repository's own plan documents", () => {
 		expect(withWork[0]?.taskCount).toBeGreaterThan(0);
 	});
 
-	it("finds no dangling dependencies in either document (REQ-PS-13)", () => {
-		for (const [relative] of BASELINE) {
-			expect(parsePlan(readRepoPlan(relative)).result.warnings).toEqual([]);
-		}
+	it("reads bold dependencies, and reports only those defined in the other file (REQ-PS-13, REQ-PS-38)", () => {
+		const v1 = parsePlan(readRepoPlan("docs/archive/PLAN.md")).result;
+		expect(v1.warnings).toEqual([]);
+		expect(v1.chunks.find((c) => c.chunk_id === 8)?.depends_on).toEqual([5, 7]);
+
+		// PLANv2 continues PLAN.md, so its first chunks depend on chunks 1-11 there.
+		const v2 = parsePlan(readRepoPlan("docs/archive/PLANv2.md")).result;
+		const defined = new Set(v2.chunks.map((c) => c.chunk_id));
+		expect(v2.chunks.find((c) => c.chunk_id === 12)?.depends_on).toEqual([3, 5]);
+		const dangling = v2.chunks.filter((c) => c.depends_on.some((id) => !defined.has(id)));
+		expect(dangling.length).toBeGreaterThan(0);
+		expect(v2.warnings).toHaveLength(dangling.length);
 	});
 });
