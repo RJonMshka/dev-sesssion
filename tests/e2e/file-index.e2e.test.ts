@@ -3,7 +3,7 @@
  *
  * The plan is shaped like DevNexus's, where 2.4.2 tagged 0 files: `## Phase N:`
  * sections whose checkboxes are a Definition of Done naming no file, with the
- * real file list in a fenced Key Files block. Phase 0 cannot be a chunk.
+ * real file list in a fenced Key Files block. Phase 0 is done.
  */
 
 import * as fs from "node:fs";
@@ -24,7 +24,7 @@ const PLAN = `# Implementation Plan
 
 ## Phase 0: Decisions
 ### Definition of Done
-- [ ] ADRs written
+- [x] ADRs written
 
 ## Phase 1: Client
 **Goal**: A client that retries.
@@ -94,7 +94,9 @@ describe("init --yes tags the files a plan names", () => {
 
 		// Read back through core's loader: the brief quotes the Key Files block
 		// verbatim, glob included, so grepping the frontmatter would see it.
-		const [plan1] = PlanChunkManager.loadAll(path.join(tmpDir, ".session") as ValidatedPath);
+		const plan1 = PlanChunkManager.loadAll(path.join(tmpDir, ".session") as ValidatedPath).find(
+			(c) => c.chunk_id === 1,
+		);
 		expect(plan1?.files).toEqual(["src/client.ts", "src/utils.ts"]);
 	});
 
@@ -106,12 +108,11 @@ describe("init --yes tags the files a plan names", () => {
 		expect(prompt).toContain("src/utils.ts");
 	});
 
-	it("says why Phase 0 was skipped (REQ-PS-20)", async () => {
+	it("says where Phase 0 is stored (REQ-PS-42)", async () => {
 		const out = await init();
 
-		expect(out).toContain('Skipped "Phase 0: Decisions"');
-		expect(out).not.toContain("declares no chunk number");
-		expect(out).toMatch(/chunk ids start at 1/);
+		expect(out).toContain('"Phase 0: Decisions" is stored as chunk 0.5');
+		expect(out).not.toContain("Skipped");
 	});
 
 	it("points the prompt at the plan file that holds the phase's goal and steps (REQ-PCX-5, REQ-PS-22)", async () => {

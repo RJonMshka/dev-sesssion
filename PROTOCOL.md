@@ -93,7 +93,7 @@ session_base:                 # optional; where the next session starts
 
 | Field | Type | Notes |
 |---|---|---|
-| `active_chunk` | number ≥ 1 | Matches a `PLAN_<n>.md` chunk id, so it may be fractional. Advancing moves it to the lowest chunk id above it — `3` → `3.5`, and `1` → `3` when there is no chunk `2`. |
+| `active_chunk` | number > 0 | Matches a `PLAN_<n>.md` chunk id, so it may be fractional. Advancing moves it to the lowest chunk id above it — `3` → `3.5`, and `1` → `3` when there is no chunk `2`. |
 | `session_id` | string | Opaque; identifies the working session. |
 | `last_updated` | string | `YYYY-MM-DD`. |
 | `tasks[]` | list | `{ text, status }`; `status ∈ {todo, in-progress, done}`. Optional ISO-8601 `added_at` / `completed_at`. Replaced by the new chunk's tasks on advance. A task's status is the higher of what this list and `PLAN_<n>.md` record for the same exact text — `done` > `in-progress` > `todo` — so recording status here is enough, and `PLAN_<n>.md` need not be rewritten. |
@@ -150,8 +150,11 @@ Indexes larger than 500 entries are paginated into `FILE_INDEX_1.md`,
 
 One file per plan chunk. The filename matches `^PLAN_(\d+(?:\.\d+)?)\.md$`. YAML
 frontmatter declares the chunk; the body is the human plan. `chunk_id` is a
-number ≥ 1 and may be fractional (e.g. `3.5`), so an interstitial chunk can be
-inserted between two existing ones without renumbering the whole plan.
+number > 0 and may be fractional (e.g. `3.5`), so an interstitial chunk can be
+inserted between two existing ones without renumbering the whole plan. It is
+never `0`, which is the "always include" tag in `FILE_INDEX.md`; a plan's
+"Phase 0" is stored as `0.5`. (Until 2026-12-29 the bound was ≥ 1, so older
+tools reject an id below 1.)
 
 `files` is optional. It lists repository-relative paths the chunk's plan
 section names outside its task lines — a "Key Files" block, a backticked path

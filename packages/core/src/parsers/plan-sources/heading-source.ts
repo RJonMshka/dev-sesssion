@@ -128,6 +128,18 @@ function needsOrder(group: HeadingGroup): boolean {
 }
 
 /**
+ * The id for a chunk the plan numbers 0. Tag 0 in `FILE_INDEX.md` means "always
+ * include", so it gets a fraction below every other id (REQ-PS-42).
+ *
+ * @param group - The chosen group.
+ * @returns 0.5, or less when the plan has an id that low.
+ */
+function zeroId(group: HeadingGroup): number {
+	const others = group.members.flatMap((m) => (m.position?.value ? [m.position.value] : []));
+	return Math.min(1, ...others) / 2;
+}
+
+/**
  * Picks the sections that are chunks and gives each its id.
  *
  * @param sections - The document's sections.
@@ -144,13 +156,13 @@ function numberSections(
 ): NumberedSection[] {
 	const members = new Set(group?.members);
 	if (group !== undefined && !inOrder) {
+		const zero = zeroId(group);
 		return sections.flatMap((s) => {
 			const { position } = s.heading;
-			return members.has(s.heading) &&
-				position?.value !== undefined &&
-				isRepresentableChunkId(position.value)
-				? [{ ...s, id: position.value, title: position.title }]
-				: [];
+			if (position?.value === undefined || !members.has(s.heading)) return [];
+			return position.value === 0
+				? [{ ...s, id: zero, title: plainHeading(s.heading.text) }]
+				: [{ ...s, id: position.value, title: position.title }];
 		});
 	}
 	return sections
@@ -167,29 +179,21 @@ function numberSections(
  *
  * @param sections - The document's sections.
  * @param chunks - The ones that became chunks.
- * @param group - The chosen numbering.
  * @param depth - The split depth.
  * @returns The exclusions, in document order.
  */
 function listExcluded(
 	sections: readonly Section[],
 	chunks: readonly NumberedSection[],
-	group: HeadingGroup | undefined,
 	depth: number,
 ): ExcludedSection[] {
 	const used = new Set(chunks.map((c) => c.heading));
-	const members = new Set(group?.members);
 	return sections
 		.filter((s) => !used.has(s.heading) && (s.heading.depth === depth || s.taskCount > 0))
 		.map((s) => {
-			const section = { heading: s.heading.text, line: s.heading.index + 1 };
-			if (members.has(s.heading)) {
-				// It would have been a chunk, so its tasks are read as a chunk's are (REQ-PS-40).
-				const { tasks } = sectionTasks(s.body, s.heading.text, undefined);
-				return { ...section, ...countTasks(tasks), reason: "unrepresentable-id" };
-			}
 			return {
-				...section,
+				heading: s.heading.text,
+				line: s.heading.index + 1,
 				taskCount: s.taskCount,
 				openTaskCount: s.openTaskCount,
 				reason: s.heading.position === undefined ? "no-position-declared" : "other-numbering",
@@ -315,9 +319,15 @@ function parse(content: string): PlanParseResult {
 				"The plan's own numbers repeat or are letters, so its chunks are numbered in document order. Each title keeps the plan's heading.",
 			]
 		: [];
+	const zero = inOrder ? undefined : numbered.find((s) => s.heading.position?.value === 0);
+	if (zero !== undefined && members.has(zero.heading)) {
+		warnings.push(
+			`"${zero.title}" is stored as chunk ${String(zero.id)}, because 0 marks files that are always loaded.`,
+		);
+	}
 	return {
 		chunks: resolveDependencies(built, inOrder, warnings),
-		excluded: listExcluded(sections, numbered, group, depth),
+		excluded: listExcluded(sections, numbered, depth),
 		warnings,
 		taskOrigins: new Map(
 			built.flatMap((b) => (b.origin === undefined ? [] : [[b.chunk.chunk_id, b.origin]])),

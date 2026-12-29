@@ -82,6 +82,26 @@ describe("init on plans people write", () => {
 		expect(prompt).toContain("0/2 tasks done");
 	});
 
+	it("runs Phase 0 through init, status, task done and advance (REQ-PS-42)", async () => {
+		await init(
+			"## Phase 0 — Setup\nGoal: a repo to work in.\n\n- [ ] repo\n\n## Phase 1 — Auth\n- [ ] login\n",
+		);
+		const prompt = (): string =>
+			fs.readFileSync(path.join(tmpDir, ".session", "NEXT_PROMPT.md"), "utf-8");
+		expect(prompt()).toContain("Active chunk: 0.5 — Phase 0 — Setup");
+		expect(prompt()).toContain("PLAN_0.5.md");
+
+		for (const args of [["status"], ["task", "done", "1"], ["verify"], ["advance", "--json"]]) {
+			const r = await runCli([...args, "--cwd", tmpDir]);
+			expect(r.exitCode, `${args.join(" ")}: ${r.stdout}${r.stderr}`).toBe(0);
+		}
+
+		const state = SessionStateManager.load(sessionDir());
+		expect(state.active_chunk).toBe(1);
+		expect(Object.keys(state.completed_chunks)).toEqual(["0.5"]);
+		expect(prompt()).toContain("Chunk 0.5 done.");
+	});
+
 	const HALF_DONE =
 		"## Phase 1 — A\n- [x] a\n\n## Phase 2 — B\n- [x] b\n\n## Phase 3 — C\n- [ ] c\n";
 

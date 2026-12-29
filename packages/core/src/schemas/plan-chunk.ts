@@ -12,13 +12,14 @@ export const PlanChunkSchema = z
 		/**
 		 * The numeric chunk ID. Usually the integer N in PLAN_N.md, but fractional
 		 * IDs (e.g. `3.5`) are allowed so an interstitial chunk can be inserted
-		 * between two existing chunks without renumbering the whole plan.
+		 * between two existing chunks without renumbering the whole plan. Never 0:
+		 * tag 0 in FILE_INDEX.md means "always include" (REQ-PS-42).
 		 */
-		chunk_id: z.number().min(1),
+		chunk_id: z.number().positive(),
 		/** The human-readable title of this chunk (e.g., "Security utilities"). */
 		title: z.string().min(1),
 		/** Chunk IDs that must be completed before this one can start (may be fractional). */
-		depends_on: z.array(z.number().min(1)).default([]),
+		depends_on: z.array(z.number().positive()).default([]),
 		/** Estimated number of sessions to complete this chunk. */
 		est_sessions: z.number().int().min(1).optional(),
 		/** The list of tasks within this chunk. */

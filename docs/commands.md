@@ -81,15 +81,15 @@ chunks the plan does not define.
 **Exit code:** `0` when the plan yields chunks and `init` would drop no task;
 `1` when it yields none, no format recognizes it, a skipped section holds
 tasks that are not done, or a chunk lists no tasks. A skipped section with no
-open tasks (an `## Overview`, a finished `## Phase 0`) does not fail it.
+open tasks (an `## Overview`, a list of finished work) does not fail it.
 
 **Which headings are chunks.** Headings that declare a position: `Phase 3`,
 `Chunk 2.5`, `M1.`, `Workstream A:`, `4. Auth`, or a whole line in bold when no
 heading has one. When a document has several numberings (phases, the steps in
 them, a numbered list of rules), the one that names work wins. If its numbers
 repeat or are letters, chunks are numbered in document order, keep the full
-heading as their title, and a warning says so. Ids start at 1, so a `Phase 0` is
-skipped and reported.
+heading as their title, and a warning says so. A `Phase 0` is stored as
+chunk 0.5, since 0 marks files that are always loaded.
 
 **What is a task.** `- [ ]` checkboxes, also with `*`, `+` or `1.` markers, and
 `[~]` or `[/]` for in progress. A section with none is read from the first of

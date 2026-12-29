@@ -206,30 +206,35 @@ describe("HeadingPlanSource — chunk ids", () => {
 		expect(parsed).toEqual([1, 2]);
 	});
 
-	it("excludes a declared id the chunk schema cannot represent (REQ-PS-8)", () => {
-		const content = [
-			"## Chunk 0 — Setup",
-			"- [ ] init",
-			"",
-			"## Chunk 1 — Auth",
-			"- [ ] login",
-		].join("\n");
+	it("stores a phase numbered 0 as chunk 0.5, before chunk 1 (REQ-PS-42)", () => {
+		const result = parse(
+			[
+				"## Phase 0 — Setup",
+				"- [ ] init",
+				"## Phase 1 — Auth",
+				"Depends on: Phase 0",
+				"- [ ] login",
+			].join("\n"),
+		);
 
-		const result = parse(content);
-
-		expect(result.chunks.map((c) => c.chunk_id)).toEqual([1]);
-		expect(result.excluded).toHaveLength(1);
-		expect(result.excluded[0]?.heading).toContain("Chunk 0");
-		expect(result.excluded[0]?.reason).toBe("unrepresentable-id");
+		expect(result.chunks.map((c) => c.chunk_id)).toEqual([0.5, 1]);
+		// The title keeps the plan's own name for it, and a warning says where it went.
+		expect(result.chunks[0]?.title).toBe("Phase 0 — Setup");
+		expect(result.chunks[1]).toMatchObject({ title: "Auth", depends_on: [0.5] });
+		expect(result.excluded).toEqual([]);
+		expect(result.warnings).toEqual([
+			'"Phase 0 — Setup" is stored as chunk 0.5, because 0 marks files that are always loaded.',
+		]);
 	});
 
-	it("excludes chunk 0 identically whether or not a sibling matches (REQ-PS-8)", () => {
-		// The shipped parser renumbers this to chunk 1 when alone, and deletes it
-		// when a `## Chunk 1` sibling exists. One heading, two meanings.
-		const alone = parse(["## Chunk 0 — Setup", "- [ ] init"].join("\n"));
+	it("gives it the same id with no other chunk beside it (REQ-PS-42)", () => {
+		expect(ids("## Chunk 0 — Setup\n- [ ] init")).toEqual([0.5]);
+	});
 
-		expect(alone.chunks).toHaveLength(0);
-		expect(alone.excluded.map((e) => e.reason)).toEqual(["unrepresentable-id"]);
+	it("keeps it first when the plan has its own 0.5 (REQ-PS-42)", () => {
+		expect(
+			ids("## Phase 0 — A\n- [ ] a\n## Phase 0.5 — B\n- [ ] b\n## Phase 1 — C\n- [ ] c"),
+		).toEqual([0.25, 0.5, 1]);
 	});
 });
 

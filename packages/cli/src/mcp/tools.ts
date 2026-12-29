@@ -88,7 +88,7 @@ export function registerSessionTools(server: McpServer, manager: SessionManager)
 			description:
 				"List files in FILE_INDEX.md. Optionally filter to a chunk (always-include files are included too).",
 			inputSchema: {
-				chunk: z.number().int().min(0).optional(),
+				chunk: z.number().min(0).optional(),
 			},
 		},
 		(args) => {
@@ -145,7 +145,7 @@ export function registerSessionTools(server: McpServer, manager: SessionManager)
 				"Query the ai-index by exactly one of: tag, chunk, or layer. Returns matching file entries.",
 			inputSchema: {
 				tag: z.string().min(1).optional(),
-				chunk: z.number().int().min(0).optional(),
+				chunk: z.number().min(0).optional(),
 				layer: layerSchema.optional(),
 			},
 		},

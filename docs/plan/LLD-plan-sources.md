@@ -120,7 +120,7 @@ recognizes the noun "Chunk".
   heading source shall assign chunk ids by ordinal position.
 - **REQ-PS-8** — If a heading declares a position number that `PlanChunkSchema`
   cannot represent, then the heading source shall exclude that section rather
-  than renumber it.
+  than renumber it. *(Amended by REQ-PS-42: 0 becomes 0.5.)*
 
 ### Exclusions (`PS`)
 
@@ -266,20 +266,25 @@ nothing to do and nothing to tick.
 - **REQ-PS-39** — If every task of an excluded section is done, then `init` shall
   not warn about it and `plan check` shall not fail for it.
 
-- **REQ-PS-40** — When a chunk's section is excluded because its id cannot be
-  stored, its tasks shall be counted by the rules of REQ-PS-33, so that work
-  listed without checkboxes is not lost unreported.
+- **REQ-PS-40** — *Withdrawn 2026-12-29.* It counted the work in a dropped
+  Phase 0; REQ-PS-42 keeps the phase.
 
 - **REQ-PS-41** — Every place that reads a chunk id back shall keep its fraction:
   chunk 2.5 is not chunk 2.
+- **REQ-PS-42** — When a heading that carries a chunk is numbered 0, the heading
+  source shall store it below every other chunk (0.5, or half the plan's lowest
+  id if that is under 1), keep the whole heading as its title, resolve
+  dependencies on 0 to it, and warn which id it got. *Amends REQ-PS-8.*
 
 REQ-PS-9 is amended by REQ-PS-30, REQ-PS-4 by REQ-PS-24..26. REQ-ORC-10 stands:
 a chunk whose only task is itself (REQ-PS-35) still fails `plan check`, because
 an agent writing a plan should list tasks. `init` accepts it.
 
-**Left for the owner: Phase 0.** 9 of the 13 projects start at 0, and
-REQ-PS-8 drops it. It cannot be chunk 0: `FILE_INDEX.md` uses tag 0 for "always
-include". See "Phase 0" under Out of scope.
+**Phase 0 (decided by the owner, 2026-12-29).** 9 of the 13 projects start at 0,
+and REQ-PS-8 dropped it. It cannot be chunk 0, because `FILE_INDEX.md` uses tag 0
+for "always include", so it is chunk 0.5 (REQ-PS-42). `chunk_id`, `depends_on`
+and `active_chunk` are relaxed from ≥ 1 to > 0; a release older than this one
+cannot read a session that holds such an id.
 
 ---
 
@@ -573,12 +578,6 @@ chunk ids it produces today.
   task-list source and becomes one chunk holding every task. Same for
   `##Chunk 1` written without the space, which `HEADING_RE` still does not
   match.
-- **Phase 0 (2026-12-28).** Still dropped with a warning. Options: a fractional
-  id such as 0.5 (keeps every other id, needs `chunk_id` relaxed from ≥ 1 to > 0
-  in the protocol), or shifting every id by one (no protocol change, but
-  "Phase 2" becomes chunk 3). Recommended: 0.5.
-- **Chunk id 0.** `PlanChunkSchema.chunk_id` is unchanged at
-  `z.number().min(1)`, so REQ-PS-8 reports these rather than representing them.
 - **Alphanumeric ids (`13a`).** Still unrepresentable, and the HLD's "no
   `ChunkId` value type" still holds. `POSITION_RE`'s trailing `\b` means
   `Chunk 13a` declares no position, so such a document parses in ordinal mode:

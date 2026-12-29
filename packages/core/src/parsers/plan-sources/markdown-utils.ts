@@ -35,9 +35,6 @@ const TASK_IN_PROGRESS_RE = /^(?:[-*+]|\d+[.)])\s+\[[-~/]\]\s+(.+)$/;
 /** Matches estimated sessions like "Est. sessions: 2-3" or "Est. sessions: 4". */
 const EST_SESSIONS_RE = /est\.?\s*sessions?:\s*(\d+)/i;
 
-/** The lowest `chunk_id` {@link PlanChunkSchema} accepts. */
-export const MIN_CHUNK_ID = 1;
-
 /** One scanned line of a document. */
 export interface ScannedLine {
 	/** The line as written, indentation kept (LLD-prompt-context.md). */
@@ -205,5 +202,5 @@ export function parseEstSessions(trimmed: string): number | undefined {
  * @returns `true` if {@link PlanChunkSchema} would accept it.
  */
 export function isRepresentableChunkId(value: number): boolean {
-	return Number.isFinite(value) && value >= MIN_CHUNK_ID;
+	return Number.isFinite(value) && value > 0;
 }

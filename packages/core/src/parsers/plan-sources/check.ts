@@ -65,7 +65,7 @@ export interface PlanCheckReport {
 export function describeExclusion(reason: ExclusionReason): string {
 	switch (reason) {
 		case "unrepresentable-id":
-			return "chunk ids start at 1, so a chunk numbered below 1 cannot be stored.";
+			return "chunk ids must be above 0, so its number cannot be stored.";
 		case "other-numbering":
 			return "its number belongs to another list than the chunks' numbers.";
 		case "no-position-declared":

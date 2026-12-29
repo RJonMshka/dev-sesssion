@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { registerPlanSource, unregisterPlanSource } from "@dev-session/core";
 import type { ValidatedPath } from "@dev-session/security";
 import { PathValidator } from "@dev-session/security";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { splitPlan } from "../commands/split-plan.js";
 
 // Mock @clack/prompts
@@ -142,10 +143,19 @@ describe("splitPlan", () => {
 	});
 
 	it("names every source tried when a recognized plan yields no chunks (REQ-PS-15)", async () => {
-		// The headings source recognizes this with high confidence — it declares a
-		// position — but chunk 0 has no representation, so nothing survives.
+		// The built-in sources find a chunk in whatever they recognize; a registered
+		// one may not.
+		registerPlanSource({
+			name: "barren",
+			displayName: "Barren",
+			detect: () => ({ confidence: 1, reason: "test" }),
+			parse: () => ({ chunks: [], excluded: [], warnings: [] }),
+		});
+		onTestFinished(() => {
+			unregisterPlanSource("barren");
+		});
 		const planPath = path.join(tmpDir, "PLAN.md");
-		fs.writeFileSync(planPath, "## Chunk 0 -- Setup\n\n- [ ] init\n");
+		fs.writeFileSync(planPath, "## Chunk 1 -- Setup\n\n- [ ] init\n");
 
 		const run = splitPlan(planPath, sessionDir, {
 			yes: true,

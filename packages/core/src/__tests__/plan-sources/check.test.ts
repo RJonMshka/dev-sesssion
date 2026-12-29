@@ -106,20 +106,22 @@ describe("checkPlan — ok", () => {
 	});
 
 	it("stays ok when every task of an excluded section is done (REQ-PS-39)", () => {
-		const done = checkPlan("## Phase 0 — Setup\n- [x] repo\n\n## Phase 1 — Auth\n- [ ] login\n");
+		const plan = (box: string) => `## Setup\n- ${box} repo\n\n## Phase 1 — Auth\n- [ ] login\n`;
+		const done = checkPlan(plan("[x]"));
 		expect(done.excluded[0]).toMatchObject({ taskCount: 1, openTaskCount: 0 });
 		expect(done.ok).toBe(true);
-
-		const open = checkPlan("## Phase 0 — Setup\n- [ ] repo\n\n## Phase 1 — Auth\n- [ ] login\n");
-		expect(open.ok).toBe(false);
+		expect(checkPlan(plan("[ ]")).ok).toBe(false);
 	});
 
-	it("counts work an excluded phase lists without checkboxes (REQ-PS-40)", () => {
+	it("is ok for a plan that starts at Phase 0 (REQ-PS-42)", () => {
 		const report = checkPlan(
-			"## Phase 0 — Setup\n\n**Deliverables**\n- repo\n- CI\n\n## Phase 1 — Auth\n- [ ] login\n",
+			"## Phase 0 — Setup\n- repo\n- CI\n\n## Phase 1 — Auth\n- [ ] login\n",
 		);
-		expect(report.excluded[0]).toMatchObject({ taskCount: 2, openTaskCount: 2 });
-		expect(report.ok).toBe(false);
+		expect(report.chunks.map((c) => [c.id, c.taskCount])).toEqual([
+			[0.5, 2],
+			[1, 1],
+		]);
+		expect(report.ok).toBe(true);
 	});
 
 	it("stays ok when only a task-free section is excluded (REQ-PLA-4)", () => {
@@ -170,7 +172,7 @@ describe("checkPlan — ok", () => {
 
 describe("describeExclusion", () => {
 	it("names a reason for each exclusion kind (REQ-PS-20)", () => {
-		expect(describeExclusion("unrepresentable-id")).toMatch(/start at 1/);
+		expect(describeExclusion("unrepresentable-id")).toMatch(/above 0/);
 		expect(describeExclusion("no-position-declared")).toMatch(/declares no chunk number/);
 	});
 });
