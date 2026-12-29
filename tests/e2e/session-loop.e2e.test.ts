@@ -61,7 +61,10 @@ describe.each(ADAPTERS)("init --adapter $name", ({ name, file, style }) => {
 		expect(text).not.toMatch(/confirm/i);
 		expect(text).not.toMatch(/rewrite/i);
 		expect(text).not.toMatch(/update `?SESSION_STATE/i);
-		expect(text).toMatch(/cannot run commands/i);
+		// The fallback hangs on the CLI's own result, not on any refusal (REQ-TASK-12).
+		expect(text).not.toMatch(/cannot run commands/i);
+		expect(text).toMatch(/If an? `?npx dev-sesssion`? command itself fails or is refused/);
+		expect(text).toMatch(/no reason to skip/);
 	});
 });
 

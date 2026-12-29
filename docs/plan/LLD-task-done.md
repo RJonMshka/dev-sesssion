@@ -125,8 +125,18 @@ any of them itself.
 confirmation before writing code. An owner who wants that says so in their own
 instructions, outside the managed block.
 
-**REQ-TASK-12** — The session instructions shall say that an agent which cannot
-run commands leaves `.session/` as it is and lists the tasks it finished.
+**REQ-TASK-12** — The session instructions shall say that an agent whose
+`dev-sesssion` command fails or is refused leaves `.session/` as it is and
+lists the tasks it finished, and that a refused command of any other kind is
+no reason to skip the `dev-sesssion` ones.
+
+*Amended 2026-11-04.* It said "an agent which cannot run commands". In
+handoff-6 an agent had one `pnpm run typecheck && pnpm run build` refused,
+replied "Bash is denied in this mode … I couldn't run `npx dev-sesssion task
+done`", and never tried it; `task done` would have run. A refused permission
+prompt or a sandboxed build does the same in real use, and the next prompt
+then still lists the finished task as pending. The fallback now hangs on the
+CLI's own result, not on the agent's guess about its shell.
 
 **REQ-TASK-13** — The session instructions shall write each command as
 `npx dev-sesssion …`, which works whether or not the CLI is on `PATH`.
