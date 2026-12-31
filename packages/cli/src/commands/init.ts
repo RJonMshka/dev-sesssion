@@ -23,10 +23,12 @@ import {
 	select,
 	spinner,
 } from "@clack/prompts";
-import type { AiIndex, PlanChunk } from "@dev-session/core";
+import type { AiIndex, PlanChunk, PlanSuggestion } from "@dev-session/core";
 import {
 	AiIndexBuilder,
 	AiIndexManager,
+	describeSuggestion,
+	findPlanFiles,
 	INDEXED_EXTENSIONS,
 	noPlanDirection,
 	PlanChunkManager,
@@ -40,7 +42,12 @@ import type { Command } from "commander";
 import { dryRunMkdir } from "../utils/dry-run.js";
 import { handleError } from "../utils/error-handler.js";
 import { requireTerminal } from "../utils/terminal.js";
-import { type DetectionResult, describePlanFile, runDetection } from "./detect.js";
+import {
+	type DetectionResult,
+	describePlanFile,
+	type PlanDetectionResult,
+	runDetection,
+} from "./detect.js";
 import { runFinalWrites } from "./final-writes.js";
 import { generateIndex } from "./generate-index.js";
 import { scaffoldPlan } from "./scaffold-plan.js";
@@ -152,13 +159,18 @@ export async function runInit(options: InitOptions): Promise<void> {
 	let chunks: readonly PlanChunk[];
 	let projectName = detection.packageJson.projectName ?? path.basename(options.cwd);
 
-	if (detection.plan.found && detection.plan.relativePath) {
+	const suggestions = detection.plan.found
+		? []
+		: findPlanFiles(PathValidator.safeResolvePath(".", options.cwd));
+	const plan = (await askPlanFile(suggestions, options)) ?? detection.plan;
+
+	if (plan.found && plan.relativePath) {
 		// Migration path A: split existing PLAN.md
 		log.info(
-			`Found ${detection.plan.relativePath} (${detection.plan.lineCount} lines, ~${detection.plan.estimatedChunks} chunks)`,
+			`Found ${plan.relativePath} (${plan.lineCount} lines, ~${plan.estimatedChunks} chunks)`,
 		);
 
-		const planFullPath = path.join(options.cwd, detection.plan.relativePath);
+		const planFullPath = path.join(options.cwd, plan.relativePath);
 		const result = await splitPlan(planFullPath, sessionDir, options);
 		chunks = result.chunks;
 
@@ -173,7 +185,13 @@ export async function runInit(options: InitOptions): Promise<void> {
 		// Migration path B: interactive scaffolding
 		// Say what was looked for and what to do next; under --yes, also that the
 		// placeholder chunk below is not real work (REQ-ORC-3).
-		log.warn(noPlanDirection({ placeholder: options.yes }));
+		// Suggested files are named only under --yes; otherwise the user just turned them down.
+		log.warn(
+			noPlanDirection({
+				placeholder: options.yes,
+				suggestions: options.yes ? suggestions : [],
+			}),
+		);
 		const scaffoldResult = await scaffoldPlan(sessionDir, options, projectName);
 		chunks = scaffoldResult.chunks;
 		projectName = scaffoldResult.projectName;
@@ -401,6 +419,34 @@ function withPlanOption(detection: DetectionResult, options: InitOptions): Detec
 		});
 	}
 	return { ...detection, plan };
+}
+
+/**
+ * Asks whether to use a file that looks like a plan (REQ-ORC-16). Under `--yes`
+ * nothing is chosen: nobody is there to confirm the guess (REQ-ORC-15).
+ *
+ * @param suggestions - The files, best first.
+ * @param options - Init options.
+ * @returns The chosen plan, or `undefined` for none.
+ * @throws {CliError} If the user cancels.
+ */
+async function askPlanFile(
+	suggestions: readonly PlanSuggestion[],
+	options: InitOptions,
+): Promise<PlanDetectionResult | undefined> {
+	if (options.yes || suggestions.length === 0) return undefined;
+	const choice = await select({
+		message: "No PLAN.md or docs/PLAN.md, but these look like plans. Use one?",
+		options: [
+			...suggestions.map((s) => ({ value: s.path, label: describeSuggestion(s) })),
+			{ value: "", label: "None of these" },
+		],
+	});
+	if (isCancel(choice)) {
+		cancel("Init cancelled.");
+		throw new CliError({ message: "Init cancelled." });
+	}
+	return choice === "" ? undefined : describePlanFile(options.cwd, choice);
 }
 
 /**

@@ -363,9 +363,36 @@ describe("init without a plan", () => {
 
 		expect(out).toContain("No plan found (looked for PLAN.md, docs/PLAN.md)");
 		expect(out).toContain("dev-sesssion plan check <file>");
-		expect(out).toContain("dev-sesssion init --plan <file> -y");
+		expect(out).toContain("dev-sesssion init --plan <file> --fresh -y");
 		// Under --yes the session is not empty-handed, and says so.
 		expect(out).toMatch(/placeholder chunk/i);
 		expect(fs.existsSync(path.join(tmpDir, ".session", "PLAN_1.md"))).toBe(true);
+	});
+
+	it("suggests another plan file but does not use it (REQ-ORC-13, REQ-ORC-15)", async () => {
+		fs.renameSync(path.join(tmpDir, "PLAN.md"), path.join(tmpDir, "ROADMAP.md"));
+
+		const out = await cli("init", "--yes");
+
+		expect(out).toMatch(/ROADMAP\.md \(\d+ chunks?, \d+ open tasks?\)/);
+		expect(out).toMatch(/placeholder chunk/i);
+		expect(fs.readFileSync(path.join(tmpDir, ".session", "PLAN_1.md"), "utf-8")).toContain(
+			"Initial setup",
+		);
+	});
+
+	it("prints a command that replaces the placeholder when run as printed (REQ-ORC-14)", async () => {
+		fs.mkdirSync(path.join(tmpDir, "docs"), { recursive: true });
+		fs.renameSync(path.join(tmpDir, "PLAN.md"), path.join(tmpDir, "docs", "my roadmap.md"));
+
+		const out = await cli("init", "--yes");
+		const printed = /npx dev-sesssion (init --plan "([^"]+)" .*)$/m.exec(out);
+		expect(printed?.[2]).toBe("docs/my roadmap.md");
+		const flags = (printed?.[1] ?? "").split('"')[2]?.trim().split(/\s+/) ?? [];
+		await cli("init", "--plan", printed?.[2] ?? "", ...flags);
+
+		expect(fs.readFileSync(path.join(tmpDir, ".session", "PLAN_1.md"), "utf-8")).not.toContain(
+			"Initial setup",
+		);
 	});
 });
