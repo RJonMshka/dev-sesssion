@@ -1,3 +1,9 @@
+## [3.1.1](https://github.com/RJonMshka/dev-sesssion/compare/v3.1.0...v3.1.1) (2026-12-31)
+
+### Bug Fixes
+
+* **adapters:** one refused command no longer stops an agent marking tasks done ([b9029f7](https://github.com/RJonMshka/dev-sesssion/commit/b9029f77b8a0ff57ab5877134a0eab34fbf9e5d9))
+
 ## [3.1.0](https://github.com/RJonMshka/dev-sesssion/compare/v3.0.0...v3.1.0) (2026-11-04)
 
 ### Features
