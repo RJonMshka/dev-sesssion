@@ -13,6 +13,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import type { AgentShell } from "./claude-cli.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -38,6 +39,8 @@ export interface RunOptions {
 export interface InstalledCli {
 	readonly version: string;
 	readonly binPath: string;
+	/** Where it is installed, for a handoff agent's shell (REQ-EVAL-74). */
+	readonly shell: AgentShell;
 	/** Runs the CLI in `cwd`; never rejects on a non-zero exit or a timeout. */
 	run(args: readonly string[], cwd: string, opts?: RunOptions): Promise<CliResult>;
 }
@@ -81,7 +84,9 @@ export async function installLocalCli(repoRoot: string): Promise<InstalledCli> {
 }
 
 /**
- * Installs an npm spec into a throwaway prefix and returns a runner for it.
+ * Installs an npm spec into a throwaway global prefix and returns a runner for
+ * it. Global layout, because `npx` with `NPM_CONFIG_PREFIX` set finds a
+ * package there and never one merely on `PATH` (REQ-EVAL-74, probed).
  *
  * @param spec - What to `npm install`: `name@version` or a tarball path.
  * @param version - The label the handle reports.
@@ -89,29 +94,26 @@ export async function installLocalCli(repoRoot: string): Promise<InstalledCli> {
  * @throws {Error} If npm install fails or the binary is missing afterwards.
  */
 async function installIntoPrefix(spec: string, version: string): Promise<InstalledCli> {
-	const prefix = await fs.mkdtemp(path.join(os.tmpdir(), "dev-sesssion-eval-cli-"));
-	// npm walks up for a package.json without one here, which would install into the repo.
-	await fs.writeFile(
-		path.join(prefix, "package.json"),
-		JSON.stringify({ name: "eval-cli-prefix", private: true, version: "0.0.0" }),
-		"utf8",
+	const prefix = await fs.realpath(
+		await fs.mkdtemp(path.join(os.tmpdir(), "dev-sesssion-eval-cli-")),
 	);
-
-	await execFileAsync("npm", ["install", "--silent", spec], {
+	await execFileAsync("npm", ["install", "--global", "--silent", "--prefix", prefix, spec], {
 		cwd: prefix,
 		maxBuffer: 32 * 1024 * 1024,
 	});
 
-	const binPath = path.join(prefix, "node_modules", ".bin", PACKAGE_NAME);
+	const binDir = path.join(prefix, "bin");
+	const binPath = path.join(binDir, PACKAGE_NAME);
 	try {
 		await fs.access(binPath);
 	} catch {
-		throw new Error(`installed ${spec} but no binary at node_modules/.bin`);
+		throw new Error(`installed ${spec} but no binary at bin/${PACKAGE_NAME}`);
 	}
 
 	return {
 		version,
 		binPath,
+		shell: { binDir, prefix },
 		async run(args: readonly string[], cwd: string, opts?: RunOptions): Promise<CliResult> {
 			try {
 				const { stdout, stderr } = await execFileAsync(binPath, [...args], {

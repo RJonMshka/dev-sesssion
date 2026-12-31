@@ -363,3 +363,62 @@ describe("HeadingPlanSource — detection", () => {
 		expect(HeadingPlanSource.detect("- [ ] login\n- [ ] stripe\n").confidence).toBe(0);
 	});
 });
+
+describe("HeadingPlanSource — numbered task lists", () => {
+	/** Shaped like DevNexus `docs/PLAN.md` Phase 2: work numbered, done criteria checked. */
+	const phase = [
+		"## Phase 2: Shared Library",
+		"",
+		"**Goal**: a framework-agnostic package.",
+		"",
+		"### Tasks",
+		"1. Create `packages/shared` with tsup",
+		"2. **EventBus** (typed CustomEvent pub/sub)",
+		"3. **Shared Store** (`@preact/signals-core`)",
+		"   - `currentUser`, `theme`",
+		"   1. a nested numbered note",
+		"",
+		"### Definition of Done",
+		"- [ ] `turbo build` produces dist/",
+		"- [ ] ≥ 90% test coverage",
+		"",
+		"## Phase 3: Next",
+		"",
+		"### Tasks",
+		"- [ ] checkbox task",
+		"1. a numbered step beside it",
+	].join("\n");
+
+	it("takes a numbered Tasks list's top-level items as the tasks (REQ-PS-21)", () => {
+		const [first] = parse(phase).chunks;
+		expect(first?.tasks).toEqual([
+			{ text: "Create `packages/shared` with tsup", status: "todo" },
+			{ text: "**EventBus** (typed CustomEvent pub/sub)", status: "todo" },
+			{ text: "**Shared Store** (`@preact/signals-core`)", status: "todo" },
+		]);
+	});
+
+	it("keeps a Tasks list holding a checkbox on the checkbox rule (REQ-PS-21)", () => {
+		const second = parse(phase).chunks[1];
+		expect(second?.tasks.map((t) => t.text)).toEqual(["checkbox task"]);
+	});
+
+	it("ignores a numbered list inside a fence (REQ-PS-21)", () => {
+		const content = [
+			"## Chunk 1 — A",
+			"### Tasks",
+			"```",
+			"1. not a task",
+			"```",
+			"- [ ] real",
+		].join("\n");
+		expect(parse(content).chunks[0]?.tasks.map((t) => t.text)).toEqual(["real"]);
+	});
+
+	it("keeps the checkboxes in the brief instead of tracking them (REQ-PS-22)", () => {
+		const [first] = parse(phase).chunks;
+		expect(first?.brief).toContain("### Definition of Done");
+		expect(first?.brief).toContain("- [ ] `turbo build` produces dist/");
+		expect(first?.tasks.some((t) => t.text.includes("turbo build"))).toBe(false);
+	});
+});

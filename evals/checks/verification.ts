@@ -71,12 +71,19 @@ export function newTypeErrors(baseline: readonly string[], after: readonly strin
  * @param cmd - Executable.
  * @param args - Argument array.
  * @param cwd - Workspace directory.
+ * @param timeoutMs - Kill after this long, counted as a failure; no limit when absent.
  * @returns The gate result.
  */
-async function runGate(cmd: string, args: readonly string[], cwd: string): Promise<GateResult> {
+export async function runGate(
+	cmd: string,
+	args: readonly string[],
+	cwd: string,
+	timeoutMs?: number,
+): Promise<GateResult> {
 	try {
 		const { stdout, stderr } = await execFileAsync(cmd, [...args], {
 			cwd,
+			...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
 			maxBuffer: 32 * 1024 * 1024,
 			env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", CI: "1" },
 		});

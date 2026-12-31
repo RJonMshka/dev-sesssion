@@ -11,5 +11,5 @@
 		"types": ["node"]
 	},
 	"include": ["./**/*.ts", "../tests/benchmarks/**/*.ts", "../tests/helpers/**/*.ts"],
-	"exclude": ["./.cache/**", "./report/**"]
+	"exclude": ["./.cache/**", "./report/**", "./targets/*.local/**"]
 }

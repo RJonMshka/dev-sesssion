@@ -88,7 +88,7 @@ Every open item now has an LLD (2026-10-24). Build order:
 | 6 | ✅ **Done** on `feat/tagging-on-touch` — Tagging on touch, interactive init cut (IDX-19..43, DRY-7) | `LLD-tagging.md` | M–L | Feature 3's second half. Step 1 (move tagging into core, cut the 30-prompt branch) ships alone |
 | 7 | ✅ **Done** on `feat/symbols` — `symbols` (SYM-1..6, 8, 10..18) | `LLD-symbols.md` | M | Independent; reads shipped unit data |
 | 8 | ✅ **Done** — REQ-EVAL-6 adversarial corpus; found two breaks, fixed as REQ-PROV-13..15; 8/8 clean | `LLD-eval-harness.md` (deltas in `LLD-agent-tier.md`) | S–M | Designed; seeds now pass, so it is a regression lock |
-| 9 | Agent tier on DevNexus (EVAL-19..45) | `LLD-agent-tier.md` | M + paid runs | Last: it should measure the features above. Stats and harness fixes are free; a run is ~$75 cached at 6 tasks × 5 repeats |
+| 9 | Agent tier on DevNexus (EVAL-19..59), on `claude -p` and the owner's subscription | `LLD-agent-tier.md` | M + usage windows | Last: it should measure the features above. Stats and harness fixes are free; isolation probed 2026-10-26; a pilot (18 sessions) sizes the full run in windows |
 
 Steps 1–3 are bug fixes found while planning, and ship first as `fix:` commits.
 Done 2026-10-24 on `fix/live-bugs`, not yet pushed. Step 2 also widened
@@ -107,7 +107,14 @@ keeping both sides of the schema, protocol and barrel additions
 the corpus found two breaks present since 2.4.2 — a `FILE_INDEX.md` row
 outside the root reaches `Load full:`, and a secret in a doc comment is
 copied into `ai-index.yaml` without warning. Both fixed the same day
-(REQ-PROV-13..15). Step 9 is next.
+(REQ-PROV-13..15). Released as 3.0.0 on 2026-10-26. Step 9 is next: its LLD
+now runs the agent through `claude -p` on the owner's login (REQ-EVAL-46..59).
+Step 9 so far, on `feat/agent-tier-subscription`: the runner and judge on
+`claude -p`, `--mode smoke` (passes), target tasks with withheld gates and
+`--mode check` (3/3 DevNexus tasks valid, `init` included), and `--mode pilot`
+with seeded schedule, run records, pause on the usage window and resume
+(REQ-EVAL-25..27, 37, 52..54, 57, 60, 61). DevNexus gitignores its plan, so
+workspaces get it from an overlay (REQ-EVAL-60). The pilot has not run.
 
 ---
 

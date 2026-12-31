@@ -44,6 +44,58 @@ export interface EvalTarget {
 	 * plan's author wrote (REQ-EVAL-10). Absent means recall is not measured.
 	 */
 	readonly expectedFiles?: Readonly<Record<string, readonly string[]>>;
+	/** The commit every workspace is built from (REQ-EVAL-20). Required to calibrate or measure. */
+	readonly sha?: string;
+	/** How a workspace gets its dependencies. */
+	readonly deps?: TargetDeps;
+	/** Extra workspace-relative paths the agent may not read, in both arms. */
+	readonly deny?: readonly string[];
+}
+
+/** Dependencies for a target, installed once per pinned commit and linked into each workspace. */
+export interface TargetDeps {
+	/** argv run once in the cache copy of the pinned tree, e.g. `["pnpm","install","--frozen-lockfile","--filter","@x/y"]`. */
+	readonly install: readonly string[];
+	/** Repo-relative `node_modules` dirs symlinked from the cache into each workspace. */
+	readonly link: readonly string[];
+}
+
+/** Something evidence shows a task leaves open (REQ-EVAL-92). */
+export interface KnownQuestion {
+	/** Used as a mark in the worksheet. */
+	readonly id: string;
+	readonly question: string;
+	/** Whether the trial fails when sessions don't ask it (REQ-EVAL-93). */
+	readonly required: boolean;
+}
+
+/** One task on a real target (LLD-agent-tier.md, "Specifying tasks"). */
+export interface AgentTask {
+	readonly id: string;
+	/** Chunk the session resumes at; passed as `init --chunk`. */
+	readonly chunk: number;
+	/** The task line. Identical across arms. */
+	readonly task: string;
+	/**
+	 * Handoff mode: the active-chunk task this run should complete, exactly as
+	 * `status --json` lists it (REQ-EVAL-65).
+	 */
+	readonly stateTask?: string;
+	/** Files deleted before `init`; their content is the ground truth. */
+	readonly removeFiles: readonly string[];
+	readonly gate: TaskGate;
+	/** What evidence shows the task leaves open; never shown to an agent (REQ-EVAL-89). */
+	readonly knownQuestions?: readonly KnownQuestion[];
+}
+
+/** A task's held-out gate (REQ-EVAL-21). */
+export interface TaskGate {
+	/** Repo-relative test files withheld while the agent runs, planted after. */
+	readonly files: readonly string[];
+	/** Repo-relative directory the gate runs in. */
+	readonly cwd: string;
+	readonly argv: readonly string[];
+	readonly timeoutMs: number;
 }
 
 /** Result of the deterministic path-grounding check. */

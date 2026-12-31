@@ -153,6 +153,13 @@ REQ-PLA-10 turn "the skill is cheap" from a claim into a test.
   or leaves a gap.
 - **REQ-ORC-7** — While a chunk with a higher id than the active one exists,
   `advance` shall not report `allChunksComplete`.
+- **REQ-ORC-8** (added 2026-10-27) — Where `--json` is given, `status` shall
+  list each active-chunk task's text and status, with the status merged from
+  `SESSION_STATE.md` as the prompt merges it. A driver can then tell *which*
+  task a session ticked, not only how many; the agent-tier handoff check
+  (LLD-agent-tier.md, REQ-EVAL-67) needs exactly that. The list is the new
+  `tasks.items` field; the existing counts are unchanged, so no consumer of
+  `status --json` breaks.
 - **REQ-ORC-9** — If `init`, `update` or `trim` would prompt and stdin is not a
   TTY, then it shall exit non-zero before writing anything, and name the flag
   that runs it without prompting. (Found 2026-11-03: all three exited 0
@@ -405,6 +412,7 @@ already says to do.*
 | REQ-ORC-6 | `plan-chunk-manager` unit: `nextAfter` over `[1,2,3,3.5,4]` from 3 → 3.5, over `[1,3]` from 1 → 3, from the max → `undefined` | unit |
 | REQ-ORC-6, 7 | `tests/e2e/lifecycle.e2e.test.ts`: plan with chunks 1, 3 and 1, 1.5, 2 — `advance --json --yes` lands on 3 / 1.5 and reports `allChunksComplete: false` | e2e |
 | REQ-ORC-4, 5 | `packages/cli/src/__tests__/mcp.test.ts`: tool list and `check_plan` output equals `checkPlan` | unit |
+| REQ-ORC-8 | `tests/e2e/task-status.e2e.test.ts` → "status --json": after `init`, mark the second task done in `SESSION_STATE.md` → `status --json` `tasks.items` lists every chunk task in order, the second `done`, the rest `todo`, and `tasks.done` is 1 | e2e |
 
 REQ-PLA-11 is the test that matters most. Without it, the skill becomes
 the next hand-written fixture: text describing what the author *believes* the

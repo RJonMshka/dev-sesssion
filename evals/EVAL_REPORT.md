@@ -262,7 +262,8 @@ scoring exist.
 ```bash
 pnpm eval                      # deterministic tier — no API key, ~40s
 pnpm eval:baseline             # probe a target's unablated baseline
-pnpm eval:agent                # cold-agent + judge — needs ANTHROPIC_API_KEY
+pnpm eval:agent                # cold-agent + judge — claude -p on your Claude Code login
+pnpm eval:agent --mode smoke   # one session: does agent isolation hold on this CLI?
 pnpm eval:units                # code units over the packed workspace build — ~15s (needs pnpm build)
 
 pnpm eval --version 2.2.1

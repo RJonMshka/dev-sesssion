@@ -1,31 +1,53 @@
 /**
- * Sandboxed cold-agent runner.
+ * Cold-agent runner: one headless Claude Code session on the owner's login
+ * (`claude -p`, LLD-agent-tier.md "Running on the subscription").
  *
- * Runs a fresh agent against a workspace with a deliberately narrow tool
- * surface. The agent is blocked from reading `.session/` and the adapter file
- * in *both* arms, so the only difference between the bootstrap and control arms
- * is the generated context injected into the prompt. Without that block the
- * control agent could simply read the session files and the arms would collapse
- * into the same condition.
- *
- * The Claude Agent SDK is deliberately not used here: it auto-loads CLAUDE.md
- * and has unrestricted filesystem access, which would contaminate arm separation.
+ * The agent is denied `.session/` and the adapter files in *both* arms, so the
+ * only difference between the bootstrap and control arms is the generated
+ * context in the opening message. Without that block the control agent could
+ * read the session files and the arms would collapse into one condition.
+ * Handoff mode, which runs no control arm, is the one exception: it opens
+ * `.session/` and `CLAUDE.md`, because updating the session is the task.
  *
  * @module
  */
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import Anthropic from "@anthropic-ai/sdk";
+import {
+	AGENT_MODEL,
+	AGENT_TOOLS,
+	type AgentShell,
+	agentArgs,
+	CHECK_SHELL_ALLOW,
+	CLI_SHELL_ALLOW,
+	type ClaudeRun,
+	runClaude,
+	type Spawn,
+	type StopReason,
+	type ToolEvent,
+	type Usage,
+	type WindowReport,
+} from "./claude-cli.js";
 
-/** Model under evaluation as the coding agent. */
-const AGENT_MODEL = "claude-opus-5";
+/** Hard ceiling on agent turns, so a confused run cannot spend unbounded usage. */
+export const MAX_TURNS = 24;
 
-/** Hard ceiling on agent turns, so a confused run cannot spend unbounded tokens. */
-const MAX_TURNS = 24;
-
-/** Workspace-relative prefixes the agent may never read. */
-const DENIED = [".session", ".git", "CLAUDE.md", ".cursorrules", ".windsurfrules", "AGENTS.md"];
+/**
+ * Workspace-relative paths the agent may never read, in either arm: the
+ * session, every adapter's output, and the plan skill `init --adapter claude`
+ * writes. Each is generated context, so control reading one would collapse
+ * the arms.
+ */
+export const AGENT_DENIED: readonly string[] = [
+	".session",
+	".git",
+	"CLAUDE.md",
+	".cursorrules",
+	".windsurfrules",
+	"AGENTS.md",
+	".claude/skills/dev-sesssion",
+];
 
 /** Outcome of one cold-agent run. */
 export interface ColdAgentRun {
@@ -33,70 +55,23 @@ export interface ColdAgentRun {
 	readonly turns: number;
 	/** Workspace-relative paths the agent created or modified. */
 	readonly filesWritten: readonly string[];
-	/** Files the agent chose to read — the signal for context efficiency. */
+	/** Files the agent read successfully — the signal for context efficiency. */
 	readonly filesRead: readonly string[];
+	/** Every tool call in order, refused ones included (REQ-EVAL-28). */
+	readonly events: readonly ToolEvent[];
+	readonly usage: Usage;
+	/** Uncached + cache-write + cache-read (REQ-EVAL-32). */
 	readonly inputTokens: number;
 	readonly outputTokens: number;
-	readonly stoppedBecause: string;
-}
-
-/** Tool surface handed to the agent. */
-const TOOLS: Anthropic.Tool[] = [
-	{
-		name: "list_files",
-		description: "List repo-relative file paths in the project, recursively.",
-		input_schema: {
-			type: "object",
-			properties: {},
-			required: [],
-			additionalProperties: false,
-		},
-	},
-	{
-		name: "read_file",
-		description: "Read a UTF-8 text file by repo-relative path.",
-		input_schema: {
-			type: "object",
-			properties: { path: { type: "string", description: "Repo-relative path." } },
-			required: ["path"],
-			additionalProperties: false,
-		},
-	},
-	{
-		name: "write_file",
-		description: "Create or overwrite a UTF-8 text file at a repo-relative path.",
-		input_schema: {
-			type: "object",
-			properties: {
-				path: { type: "string", description: "Repo-relative path." },
-				content: { type: "string", description: "Full file contents." },
-			},
-			required: ["path", "content"],
-			additionalProperties: false,
-		},
-	},
-];
-
-/**
- * Resolves a repo-relative path inside the workspace, refusing escapes.
- *
- * @param workspaceDir - Absolute workspace root.
- * @param rel - Untrusted repo-relative path from the model.
- * @returns The absolute path.
- * @throws {Error} If the path escapes the workspace or targets a denied area.
- */
-function resolveInside(workspaceDir: string, rel: string): string {
-	if (rel.includes("\0")) throw new Error("path contains a null byte");
-	const abs = path.resolve(workspaceDir, rel);
-	const root = path.resolve(workspaceDir);
-	if (abs !== root && !abs.startsWith(root + path.sep)) {
-		throw new Error("path escapes the project root");
-	}
-	const relNorm = path.relative(root, abs).split(path.sep).join("/");
-	if (DENIED.some((d) => relNorm === d || relNorm.startsWith(`${d}/`))) {
-		throw new Error(`path ${relNorm} is not available in this environment`);
-	}
-	return abs;
+	/** The CLI's own figure at list price; nobody paid it (REQ-EVAL-55). */
+	readonly listPriceUsd: number | null;
+	/** The last usage-window report seen during the run (REQ-EVAL-51). */
+	readonly window: WindowReport | null;
+	readonly stoppedBecause: StopReason;
+	/** Isolation problems or error text, when the run did not end cleanly. */
+	readonly problems: readonly string[];
+	/** The agent's last reply; empty when the run never finished (REQ-EVAL-78). */
+	readonly finalText: string;
 }
 
 /**
@@ -111,7 +86,7 @@ export async function listFiles(workspaceDir: string): Promise<string[]> {
 		for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
 			const abs = path.join(dir, entry.name);
 			const rel = path.relative(workspaceDir, abs).split(path.sep).join("/");
-			if (DENIED.some((d) => rel === d || rel.startsWith(`${d}/`))) continue;
+			if (AGENT_DENIED.some((d) => rel === d || rel.startsWith(`${d}/`))) continue;
 			if (entry.name === "node_modules" || entry.name === "dist") continue;
 			if (entry.isDirectory()) await walk(abs);
 			else if (entry.isFile()) out.push(rel);
@@ -121,113 +96,208 @@ export async function listFiles(workspaceDir: string): Promise<string[]> {
 	return out.sort();
 }
 
-/** Shared instruction — identical across arms. */
-const SYSTEM_PROMPT = [
-	"You are a software engineer working in an existing TypeScript project.",
-	"Use the tools to inspect the project and implement the requested task.",
+/**
+ * What a handoff agent may read (and write) that every other agent is denied:
+ * the session it must update, and the instructions that say how (REQ-EVAL-63).
+ */
+export const HANDOFF_ALLOWED: readonly string[] = [".session", "CLAUDE.md"];
+
+/**
+ * A handoff agent's tools: the file tools plus Bash, for the CLI loop its
+ * instructions describe (REQ-EVAL-73). No other mode gets a shell.
+ */
+export const AGENT_TOOLS_HANDOFF: readonly string[] = [...AGENT_TOOLS, "Bash"];
+
+/** Shared instruction, appended to Claude Code's own system prompt — identical across arms. */
+export const TASK_FRAMING = [
+	"You are working in an existing TypeScript project.",
 	"Match the surrounding code's conventions, imports, and error-handling style exactly.",
 	"Write real, complete implementations — never placeholders or TODOs.",
 	"When the task is complete, reply with a one-line summary and stop.",
 ].join(" ");
 
 /**
- * Runs one cold-agent attempt.
- *
- * @param opts - Workspace, task text, and the bootstrap context (null = control arm).
- * @returns What the agent did.
- * @throws {Error} If the API call fails outright.
+ * What a check writer is told instead (REQ-EVAL-80). {@link TASK_FRAMING}
+ * asks for an implementation, which is what it must not write.
  */
-export async function runColdAgent(opts: {
+export const CHECK_FRAMING = [
+	"You are working in an existing TypeScript project.",
+	"Match the conventions of its existing tests.",
+	"When the test is written, reply with a one-line summary and stop.",
+].join(" ");
+
+/** What an asker is told instead (REQ-EVAL-89). */
+export const ASKER_FRAMING = [
+	"You are working in an existing TypeScript project.",
+	"When the list is written, reply with a one-line summary and stop.",
+].join(" ");
+
+/** What a check writer that also reports gaps is told (REQ-EVAL-94). */
+export const GAP_FRAMING = [
+	"You are working in an existing TypeScript project.",
+	"Match the conventions of its existing tests.",
+	"When both files are written, reply with a one-line summary and stop.",
+].join(" ");
+
+/**
+ * Builds the opening message. Control gets the task line; bootstrap gets the
+ * generated prompt, then the same task line.
+ *
+ * @param task - The task line.
+ * @param bootstrap - The generated prompt, or null for control.
+ * @returns The `-p` argument.
+ */
+export function openingMessage(task: string, bootstrap: string | null): string {
+	if (bootstrap === null) return `Task: ${task}`;
+	return [
+		"Resuming a previous session. This is the entire context you were handed:",
+		"",
+		"---",
+		bootstrap.trim(),
+		"---",
+		"",
+		`Task: ${task}`,
+	].join("\n");
+}
+
+/** Unique paths of successful, in-workspace calls to the given tools. */
+function pathsOf(events: readonly ToolEvent[], tools: readonly string[]): string[] {
+	const out = new Set<string>();
+	for (const e of events) {
+		if (e.ok && !e.outside && e.path !== null && tools.includes(e.tool)) out.add(e.path);
+	}
+	return [...out];
+}
+
+/** What one cold-agent attempt is given. */
+export interface ColdAgentOptions {
 	readonly workspaceDir: string;
 	readonly task: string;
+	/** The generated prompt; null is the control arm. */
 	readonly bootstrap: string | null;
-}): Promise<ColdAgentRun> {
-	const client = new Anthropic();
-	const arm: "bootstrap" | "control" = opts.bootstrap === null ? "control" : "bootstrap";
+	/** Extra denied paths from the target, on top of the fixed list. */
+	readonly deny?: readonly string[];
+	readonly maxTurns?: number;
+	readonly spawn?: Spawn;
+	/**
+	 * Handoff mode: `.session/` and `CLAUDE.md` are open, and `CLAUDE.md` is in
+	 * the system prompt (REQ-EVAL-63, -64). Bootstrap only.
+	 */
+	readonly handoff?: boolean;
+	/**
+	 * `check-writer` writes a test for work not done yet (REQ-EVAL-80): denied
+	 * what every arm is denied, with a shell for `tsc` and `vitest` only.
+	 * `asker` lists what a task leaves open (REQ-EVAL-89): file tools only, and
+	 * it may read the repository's own `CLAUDE.md`, which can settle a question.
+	 * `gap-reporter` does both (REQ-EVAL-94): the writer's shell, the asker's reading.
+	 */
+	readonly role?: "check-writer" | "asker" | "gap-reporter";
+	/** The CLI under test, put on a handoff agent's PATH (REQ-EVAL-74). Required in handoff. */
+	readonly shell?: AgentShell;
+}
 
-	const opening =
-		opts.bootstrap === null
-			? `Task: ${opts.task}`
-			: [
-					"Resuming a previous session. This is the entire context you were handed:",
-					"",
-					"---",
-					opts.bootstrap.trim(),
-					"---",
-					"",
-					`Task: ${opts.task}`,
-				].join("\n");
+/**
+ * The system prompt a handoff agent gets: the framing, then the workspace
+ * `CLAUDE.md`, standing in for Claude Code loading it (REQ-EVAL-64).
+ *
+ * @param claudeMd - The workspace `CLAUDE.md`, or null when there is none.
+ * @returns The `--append-system-prompt` text.
+ */
+function handoffSystemPrompt(claudeMd: string | null): string {
+	if (claudeMd === null) return TASK_FRAMING;
+	return `${TASK_FRAMING}\n\nContents of CLAUDE.md (project instructions, as Claude Code loads them):\n\n${claudeMd.trim()}`;
+}
 
-	const messages: Anthropic.MessageParam[] = [{ role: "user", content: opening }];
-	const filesWritten = new Set<string>();
-	const filesRead = new Set<string>();
-	let inputTokens = 0;
-	let outputTokens = 0;
-	let turns = 0;
-	let stoppedBecause = "max_turns";
-
-	while (turns < MAX_TURNS) {
-		turns += 1;
-		const res = await client.messages.create({
-			model: AGENT_MODEL,
-			max_tokens: 16000,
-			thinking: { type: "adaptive" },
-			output_config: { effort: "high" },
-			system: SYSTEM_PROMPT,
-			tools: TOOLS,
-			messages,
+/**
+ * The `claude` argv for one cold-agent session.
+ *
+ * @param opts - See {@link ColdAgentOptions}.
+ * @param claudeMd - The workspace `CLAUDE.md`; used only in handoff mode.
+ * @returns Arguments for `claude`.
+ */
+export function coldAgentArgs(opts: ColdAgentOptions, claudeMd: string | null): string[] {
+	const handoff = opts.handoff === true;
+	const fixed = handoff ? AGENT_DENIED.filter((d) => !HANDOFF_ALLOWED.includes(d)) : AGENT_DENIED;
+	const openClaudeMd = AGENT_DENIED.filter((d) => d !== "CLAUDE.md");
+	if (opts.role === "check-writer" || opts.role === "gap-reporter") {
+		const reports = opts.role === "gap-reporter";
+		return agentArgs({
+			prompt: opts.task,
+			tools: AGENT_TOOLS_HANDOFF,
+			deny: [...(reports ? openClaudeMd : AGENT_DENIED), ...(opts.deny ?? [])],
+			allow: CHECK_SHELL_ALLOW,
+			appendSystemPrompt: reports ? GAP_FRAMING : CHECK_FRAMING,
 		});
-		inputTokens += res.usage.input_tokens;
-		outputTokens += res.usage.output_tokens;
-		messages.push({ role: "assistant", content: res.content });
-
-		if (res.stop_reason !== "tool_use") {
-			stoppedBecause = res.stop_reason ?? "unknown";
-			break;
-		}
-
-		const results: Anthropic.ToolResultBlockParam[] = [];
-		for (const block of res.content) {
-			if (block.type !== "tool_use") continue;
-			const input = block.input as Record<string, unknown>;
-			try {
-				let text: string;
-				if (block.name === "list_files") {
-					text = (await listFiles(opts.workspaceDir)).join("\n");
-				} else if (block.name === "read_file") {
-					const rel = String(input.path ?? "");
-					text = await fs.readFile(resolveInside(opts.workspaceDir, rel), "utf8");
-					filesRead.add(rel);
-				} else if (block.name === "write_file") {
-					const rel = String(input.path ?? "");
-					const abs = resolveInside(opts.workspaceDir, rel);
-					await fs.mkdir(path.dirname(abs), { recursive: true });
-					await fs.writeFile(abs, String(input.content ?? ""), "utf8");
-					filesWritten.add(rel);
-					text = `wrote ${rel}`;
-				} else {
-					throw new Error(`unknown tool ${block.name}`);
-				}
-				results.push({ type: "tool_result", tool_use_id: block.id, content: text });
-			} catch (err: unknown) {
-				results.push({
-					type: "tool_result",
-					tool_use_id: block.id,
-					content: err instanceof Error ? err.message : String(err),
-					is_error: true,
-				});
-			}
-		}
-		messages.push({ role: "user", content: results });
 	}
+	if (opts.role === "asker") {
+		return agentArgs({
+			prompt: opts.task,
+			tools: AGENT_TOOLS,
+			deny: [...openClaudeMd, ...(opts.deny ?? [])],
+			appendSystemPrompt: ASKER_FRAMING,
+		});
+	}
+	return agentArgs({
+		prompt: openingMessage(opts.task, opts.bootstrap),
+		tools: handoff ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS,
+		deny: [...fixed, ...(opts.deny ?? [])],
+		...(handoff ? { allow: [...CLI_SHELL_ALLOW, ...CHECK_SHELL_ALLOW] } : {}),
+		appendSystemPrompt: handoff ? handoffSystemPrompt(claudeMd) : TASK_FRAMING,
+	});
+}
 
+/**
+ * Runs one cold-agent session and returns the raw trace.
+ *
+ * @param opts - See {@link ColdAgentOptions}.
+ * @returns The trace and why the session ended.
+ * @throws {Error} If a handoff run has no CLI for its shell: `npx` would
+ *   otherwise run the published release (REQ-EVAL-74).
+ */
+export async function runColdAgentTrace(opts: ColdAgentOptions): Promise<ClaudeRun> {
+	const handoff = opts.handoff === true;
+	if (handoff && opts.shell === undefined)
+		throw new Error("a handoff agent needs the CLI under test on its PATH (shell)");
+	const claudeMd = handoff
+		? await fs.readFile(path.join(opts.workspaceDir, "CLAUDE.md"), "utf8").catch(() => null)
+		: null;
+	const args = coldAgentArgs(opts, claudeMd);
+	const shell = handoff || opts.role === "check-writer" || opts.role === "gap-reporter";
+	return await runClaude({
+		cwd: opts.workspaceDir,
+		args,
+		expected: {
+			model: AGENT_MODEL,
+			tools: shell ? AGENT_TOOLS_HANDOFF : AGENT_TOOLS,
+		},
+		maxTurns: opts.maxTurns ?? MAX_TURNS,
+		...(opts.shell === undefined ? {} : { shell: opts.shell }),
+		...(opts.spawn === undefined ? {} : { spawn: opts.spawn }),
+	});
+}
+
+/**
+ * Runs one cold-agent attempt.
+ *
+ * @param opts - See {@link ColdAgentOptions}.
+ * @returns What the agent did.
+ */
+export async function runColdAgent(opts: ColdAgentOptions): Promise<ColdAgentRun> {
+	const run = await runColdAgentTrace(opts);
+	const t = run.trace;
 	return {
-		arm,
-		turns,
-		filesWritten: [...filesWritten],
-		filesRead: [...filesRead],
-		inputTokens,
-		outputTokens,
-		stoppedBecause,
+		arm: opts.bootstrap === null ? "control" : "bootstrap",
+		turns: t.turns,
+		filesWritten: pathsOf(t.events, ["Write", "Edit"]),
+		filesRead: pathsOf(t.events, ["Read"]),
+		events: t.events,
+		usage: t.usage,
+		inputTokens: t.inputTokens,
+		outputTokens: t.usage.output,
+		listPriceUsd: t.listPriceUsd,
+		window: t.window,
+		stoppedBecause: run.stoppedBecause,
+		problems: run.problems,
+		finalText: t.result?.text ?? "",
 	};
 }

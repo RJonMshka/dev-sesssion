@@ -84,3 +84,57 @@ describe("advance", () => {
 		expect(state.tasks.every((t) => t.status === "todo")).toBe(true);
 	});
 });
+
+/** DevNexus's phase shape: the work is numbered, the checkboxes are done criteria. */
+const NUMBERED_PLAN = `# Plan
+
+## Phase 1: Client
+
+### Tasks
+1. Add retries to src/client.ts
+2. **Timeout** for src/client.ts
+   - default 5s
+
+### Definition of Done
+- [ ] Retries are covered by a test
+
+## Phase 2: Arithmetic
+
+### Tasks
+- [ ] Make add reject NaN in src/utils.ts
+`;
+
+describe("a numbered Tasks list", () => {
+	it("becomes the session's tasks, and the checkboxes stay in the plan (REQ-PS-21, REQ-PS-22)", async () => {
+		fs.writeFileSync(path.join(tmpDir, "PLAN.md"), NUMBERED_PLAN);
+		expect((await runCli(["init", "--yes", "--cwd", tmpDir])).exitCode).toBe(0);
+
+		const state = SessionStateManager.load(sessionDir());
+		expect(state.tasks.map((t) => t.text)).toEqual([
+			"Add retries to src/client.ts",
+			"**Timeout** for src/client.ts",
+		]);
+		const chunk = PlanChunkManager.loadActive(sessionDir(), state);
+		expect(chunk.brief).toContain("- [ ] Retries are covered by a test");
+		expect(readPrompt()).toContain("Add retries to src/client.ts");
+	});
+});
+
+describe("status --json", () => {
+	it("lists each task with its merged status (REQ-ORC-8)", async () => {
+		expect((await runCli(["init", "--yes", "--cwd", tmpDir])).exitCode).toBe(0);
+		expect(
+			SessionManager.create(tmpDir).markTaskDone("Add a timeout to src/client.ts").matched,
+		).toBe(true);
+
+		const status = await runCli(["status", "--json", "--cwd", tmpDir]);
+		const json = JSON.parse(status.stdout) as {
+			tasks: { done: number; items?: { text: string; status: string }[] };
+		};
+		expect(json.tasks.done).toBe(1);
+		expect(json.tasks.items).toEqual([
+			{ text: "Add retries to src/client.ts", status: "todo" },
+			{ text: "Add a timeout to src/client.ts", status: "done" },
+		]);
+	});
+});

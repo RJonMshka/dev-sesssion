@@ -16,6 +16,7 @@ import { extractFileRefs } from "./file-refs.js";
 import {
 	buildDependsPattern,
 	isRepresentableChunkId,
+	numberedTasks,
 	parseDeclaredPosition,
 	parseDependencies,
 	parseEstSessions,
@@ -201,14 +202,16 @@ function readBody(
 	section: Section,
 	dependsPattern: RegExp,
 ): { tasks: Task[]; dependsOn: number[]; estSessions: number | undefined } {
-	const tasks: Task[] = [];
+	// A numbered `Tasks` list wins over checkboxes, which are then done criteria (REQ-PS-21, -22).
+	const numbered = numberedTasks(section.bodyLines);
+	const tasks: Task[] = numbered ?? [];
 	let dependsOn: number[] = [];
 	let estSessions: number | undefined;
 
 	for (const { trimmed: line } of section.bodyLines) {
 		const task = parseTaskLine(line);
 		if (task !== undefined) {
-			tasks.push(task);
+			if (numbered === undefined) tasks.push(task);
 			continue;
 		}
 
@@ -325,7 +328,9 @@ function parse(content: string): PlanParseResult {
 		ordinal++;
 		const { tasks, dependsOn, estSessions } = readBody(section, dependsPattern);
 		const files = extractFileRefs(section.bodyLines);
-		const brief = extractBrief(section.bodyLines);
+		const brief = extractBrief(section.bodyLines, {
+			keepCheckboxes: numberedTasks(section.bodyLines) !== undefined,
+		});
 		const base: PlanChunk = {
 			chunk_id: section.declaredValue ?? ordinal,
 			title: section.declaredTitle ?? section.heading,

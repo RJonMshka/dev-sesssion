@@ -40,8 +40,12 @@ export default defineConfig({
 					include: ["evals/**/*.test.ts"],
 					// evals/.cache/deps holds installed fixture dependencies; a bare
 					// evals/** glob otherwise collects several hundred zod tests.
-					exclude: ["evals/.cache/**"],
+					// evals/targets/*.local/ holds a private target's held-out gates; they
+					// run only inside that target's task workspace.
+					exclude: ["evals/.cache/**", "evals/targets/*.local/**"],
 					environment: "node",
+					// Several drive the built CLI many times over, as integration tests do.
+					testTimeout: 30_000,
 				},
 			},
 		],

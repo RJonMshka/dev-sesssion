@@ -114,7 +114,7 @@ describe("init --yes tags the files a plan names", () => {
 		expect(out).toMatch(/chunk ids start at 1/);
 	});
 
-	it("points the prompt at the plan file that holds the phase's goal and steps (REQ-PCX-5)", async () => {
+	it("points the prompt at the plan file that holds the phase's goal and steps (REQ-PCX-5, REQ-PS-22)", async () => {
 		await init();
 
 		const prompt = fs.readFileSync(path.join(tmpDir, ".session", "NEXT_PROMPT.md"), "utf-8");
@@ -123,7 +123,8 @@ describe("init --yes tags the files a plan names", () => {
 		const plan1 = fs.readFileSync(path.join(tmpDir, ".session", "PLAN_1.md"), "utf-8");
 		expect(plan1).toContain("**Goal**: A client that retries.");
 		expect(plan1).toContain("2. Add retries");
-		// The Definition of Done is tracked as tasks, not repeated in the brief.
-		expect(plan1).not.toContain("### Definition of Done");
+		// The numbered steps are the tasks, so the Definition of Done stays in the brief (REQ-PS-22).
+		expect(plan1).toContain("### Definition of Done");
+		expect(plan1).toContain("- [ ] Retries survive a flaky network");
 	});
 });
