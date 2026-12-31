@@ -52,7 +52,34 @@ measures (feature 6).
 | 14 | No network, no API key | `LLD-offline.md` | `compact` needed its own API key and was the one command that sent data off the machine, in a tool used from inside a harness that already has a model |
 | 15 | `task done` | `LLD-task-done.md` | Ticking a task needs the interactive `update` checklist or an MCP server `init` never connects, so agents hand-edit YAML state |
 
-### Status (2026-10-24)
+### Status (2026-12-31)
+
+Released to npm since the sections below were written:
+
+| Version | What | LLD |
+|---|---|---|
+| 3.0.0 | Build order steps 1–8 | see the table below |
+| 3.1.0 | `task done`; init keeps an existing session; fixes from an overnight eval | `LLD-task-done.md`, `LLD-first-run.md` |
+| 3.1.1 | One refused command no longer stops an agent marking tasks done (REQ-TASK-12) | `LLD-task-done.md` |
+| 3.2.0 | Numbered `Tasks` lists are the tasks (REQ-PS-21, 22); `status --json` lists tasks (REQ-ORC-8); step 9's harness | `LLD-plan-sources.md`, `LLD-agent-tier.md` |
+| 3.3.0 | Plans read the way people write them (REQ-PS-23..39, 41); Phase 0 kept as chunk 0.5 (REQ-PS-42), which 3.2.0 and older cannot read; init starts at the first chunk with work left (REQ-RUN-40, 41) | `LLD-plan-sources.md`, `LLD-first-run.md` |
+
+Built, not released: init suggests other plan files, and its no-plan message
+names a command that works (REQ-ORC-13..17, `LLD-plan-authoring.md`).
+
+Open:
+
+- **Agent tier (step 9).** Handoff mode runs. The pilot has not run. The checks
+  and open-questions trials both missed their pass marks. The last trial,
+  reported gaps (REQ-EVAL-94..102), has run its first stage and waits for the
+  owner's marks; the second stage needs a fresh go-ahead.
+- **Proof of done** (`feat/proof-of-done`) stays unmerged until its shadow
+  experiment passes.
+- **`read_file_layer` in the prompt** is named even when the MCP server is not
+  connected. The owner has yet to choose a fix.
+
+### Status (2026-10-24), kept as the record
+
 
 Shipped in 2.4.2 or earlier: 1, 5, 7, 8 (first slice), 6 (all but REQ-EVAL-6's
 adversarial corpus).
