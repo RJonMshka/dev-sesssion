@@ -174,6 +174,17 @@ REQ-PLA-10 turn "the skill is cheap" from a claim into a test.
 - **REQ-ORC-11** — If the active chunk has no tasks, then `advance` shall treat
   it as a chunk with incomplete tasks: ask to confirm, refuse without a TTY,
   and advance only with `--yes`.
+- **REQ-ORC-13** (added 2026-12-31) — If init finds no plan, then init shall
+  name up to three other markdown files that read as plans with open work, each
+  with its chunk and open-task counts.
+- **REQ-ORC-14** — Where init goes on to write a placeholder chunk, the command
+  it names for using a plan shall replace that placeholder when run as printed.
+- **REQ-ORC-15** — While `--yes` is given, init shall not ingest a file it only
+  suggests.
+- **REQ-ORC-16** — Where init runs without `--yes` and suggests files, it shall
+  ask which one to use, or none.
+- **REQ-ORC-17** — Init shall not suggest a file whose path holds a character
+  outside letters, digits, spaces and `._-/`, or that is a symbolic link.
 
   (Found 2026-11-03: a milestones plan written with `* Build login page`
   bullets passed `plan check` with 0 tasks per chunk and no warning. Every
@@ -376,6 +387,36 @@ like success. The text comes from one function in core
 (`noPlanDirection()`), so the skill and this message can't name different
 commands. Its commands get the same `createProgram()` check as REQ-PLA-12.
 
+### Suggesting other plan files (REQ-ORC-13..17)
+
+*Added 2026-12-31.* Init looked for `PLAN.md` and `docs/PLAN.md` only. A project
+with `docs/ROADMAP.md` was told "No plan found" and got a placeholder chunk.
+Step 3 of that message was also a dead end: since REQ-RUN-32, a second
+`init --yes` leaves an existing session alone, so `init --plan <file> -y` printed
+"Nothing changed" and the placeholder stayed.
+
+`findPlanFiles(root)` in `packages/core/src/parsers/plan-sources/find.ts` lists
+the project root and `doc`, `docs`, `plan`, `plans`, `docs/plan`, `docs/plans`,
+one level each. A file is suggested only when both hold:
+
+1. Its name has a planning word: plan, roadmap, milestones, phases, tasks, todo,
+   backlog or sprint, as a whole word (`implementation-plan.md`, `PLANv2.md`, not
+   `explanation.md`).
+2. `parsePlan` accepts it, and it has a task that is not done.
+
+Either test alone is wrong too often: most READMEs parse as something, and a
+file named `plan` may be a finished one. Best first: parse confidence, then open
+tasks, then path. Files over 1 MB are skipped.
+
+It is a suggestion, not a wider search: a roadmap may not be the plan the user
+means, and under `--yes` nobody is there to say so. Files git ignores are
+included, because people do ignore their plans.
+
+The path is repository text inside a command the user is told to run, so
+REQ-ORC-17 limits its characters; one with a space is quoted. The command under
+`--yes` gains `--fresh`, which moves the placeholder session to
+`.session/backups/`.
+
 ### MCP (REQ-ORC-4, 5)
 
 One entry added to `packages/cli/src/mcp/tools.ts`: `check_plan { path }`, which
@@ -409,6 +450,9 @@ already says to do.*
 | REQ-ORC-1 | `tests/e2e/lifecycle.e2e.test.ts`: `advance --json` mid-plan and at last chunk | e2e |
 | REQ-ORC-2 | same: execa with `stdin: "pipe"`, incomplete tasks, no `--yes` → non-zero, state unchanged | e2e |
 | REQ-ORC-3 | `tests/e2e/first-run.e2e.test.ts`: planless fixture with `-y` exits 0, stdout names `plan check` and `--plan` and the placeholder; commands resolve against `createProgram()` | e2e |
+| REQ-ORC-13, 17 | `plan-sources/find.test.ts`: real files in a temp dir | unit |
+| REQ-ORC-13, 14, 15 | `tests/e2e/first-run.e2e.test.ts`: only `docs/ROADMAP.md` → `init --yes` names it and writes the placeholder; the printed command, run as printed, replaces it | e2e |
+| REQ-ORC-16 | Interactive prompt; no automated test, checked by hand | — |
 | REQ-ORC-6 | `plan-chunk-manager` unit: `nextAfter` over `[1,2,3,3.5,4]` from 3 → 3.5, over `[1,3]` from 1 → 3, from the max → `undefined` | unit |
 | REQ-ORC-6, 7 | `tests/e2e/lifecycle.e2e.test.ts`: plan with chunks 1, 3 and 1, 1.5, 2 — `advance --json --yes` lands on 3 / 1.5 and reports `allChunksComplete: false` | e2e |
 | REQ-ORC-4, 5 | `packages/cli/src/__tests__/mcp.test.ts`: tool list and `check_plan` output equals `checkPlan` | unit |

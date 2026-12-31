@@ -97,6 +97,10 @@ describe("init's no-plan direction", () => {
 			const text = noPlanDirection({ placeholder });
 			expect(findInvocations(text).length).toBeGreaterThanOrEqual(2);
 			expect(unresolved(text)).toEqual([]);
+			const found = [{ path: "docs/ROADMAP.md", chunkCount: 2, openTaskCount: 3 }];
+			const withFile = noPlanDirection({ placeholder, suggestions: found });
+			expect(findInvocations(withFile).length).toBeGreaterThanOrEqual(2);
+			expect(unresolved(withFile)).toEqual([]);
 		}
 	});
 });

@@ -220,6 +220,7 @@ export type {
 	PlanSource,
 	PlanSourceCandidate,
 	PlanSourceDetection,
+	PlanSuggestion,
 	TaskOrigin,
 } from "./parsers/plan-sources/index.js";
 // Plan source registry — many plan dialects in, one PlanChunk[] out
@@ -229,8 +230,10 @@ export {
 	checkPlanFile,
 	DEFAULT_PLAN_PATHS,
 	describeExclusion,
+	describeSuggestion,
 	describeTasks,
 	detectPlanSource,
+	findPlanFiles,
 	formatCandidates,
 	getPlanSourceByName,
 	getRegisteredPlanSources,
