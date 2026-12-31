@@ -153,8 +153,8 @@ frontmatter declares the chunk; the body is the human plan. `chunk_id` is a
 number > 0 and may be fractional (e.g. `3.5`), so an interstitial chunk can be
 inserted between two existing ones without renumbering the whole plan. It is
 never `0`, which is the "always include" tag in `FILE_INDEX.md`; a plan's
-"Phase 0" is stored as `0.5`. (Until 2026-12-29 the bound was ≥ 1, so older
-tools reject an id below 1.)
+"Phase 0" is stored as `0.5`. (The bound used to be ≥ 1, so
+dev-sesssion 3.2.0 and older reject a session with an id below 1.)
 
 `files` is optional. It lists repository-relative paths the chunk's plan
 section names outside its task lines — a "Key Files" block, a backticked path

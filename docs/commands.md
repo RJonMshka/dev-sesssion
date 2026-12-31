@@ -91,6 +91,10 @@ repeat or are letters, chunks are numbered in document order, keep the full
 heading as their title, and a warning says so. A `Phase 0` is stored as
 chunk 0.5, since 0 marks files that are always loaded.
 
+**Older versions cannot read chunk 0.5.** dev-sesssion 3.2.0 and older reject any
+session that contains it, so everyone sharing the `.session/` folder needs a newer
+version. Plans without a Phase 0 are not affected.
+
 **What is a task.** `- [ ]` checkboxes, also with `*`, `+` or `1.` markers, and
 `[~]` or `[/]` for in progress. A section with none is read from the first of
 these it has: a list under a `Tasks`, `Deliverables`, `Steps` or `To do` label;
