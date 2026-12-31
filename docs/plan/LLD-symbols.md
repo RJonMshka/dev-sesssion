@@ -195,6 +195,15 @@ or 1 shall find the file's entry by its path relative to the project root it
 runs in, not the root recorded in the index. A team-mode index is committed, so
 every clone but the author's records a root that is not its own.
 
+**REQ-SYM-29** (added 2026-12-31) — Where `<path>` names no indexed file as
+written, `symbols` shall read it as a reference copied from a prompt: without a
+leading `@`, a `·L<n>` marker, or a `#id:start-end` part.
+
+**REQ-SYM-30** (added 2026-12-31) — When `symbols` reports that a file is not
+indexed, it shall say to open the file itself. *The summaries line also lists
+files the index never holds, such as `CLAUDE.md`, and "run index" does not help
+there.*
+
 No `.session/` at all is already handled: `SessionManager.create` throws a
 `CliError` naming `dev-sesssion init` (`session-manager.ts:96-101`). The e2e
 pins it, and it is expected to pass on first run.
@@ -491,6 +500,7 @@ METHOD.md's real-generator-output rule.
 | REQ-SYM-13..15 | unit | Edit a file after indexing → `stale`; delete it → `removed`, no rows; strip `hash` and `units` from the built entry → `unknown` and `units: null` |
 | REQ-SYM-16, 17 | unit | Facade: an unindexed path gives a `CliError`; `../x.ts` gives a `SecurityError` |
 | REQ-SYM-18 | unit | Built index whose `project_root` is replaced with another absolute path: `symbolsForFile` still finds the entry |
+| REQ-SYM-29, 30 | unit | `session-manager-symbols.test.ts`: refs taken from generated prompt lines; an unindexed file |
 | REQ-SYM-19 | unit | Same index: `readFileLayer` at layers 0 and 1 still renders the entry |
 | REQ-SYM-10, 11 | e2e | `tests/e2e/symbols.e2e.test.ts`: `init -y` on a copy of `simple-node-app`. `symbols src/… --json` stdout parses as one document whose units equal `ai-index.yaml` read back through core's `AiIndexBuilder.deserialize`. File list and mtimes under the temp dir unchanged after both modes |
 | REQ-SYM-6 | e2e | `--name doesNotExist --json` exits 1 and stdout parses with `matches: []` |

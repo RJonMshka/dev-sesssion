@@ -275,6 +275,21 @@ describe("NextPromptWriter", () => {
 			expect(() => NextPromptWriter.write(tmpDir as ValidatedPath, content)).not.toThrow();
 		});
 
+		it("still accepts the load lines 3.3.0 and older wrote (REQ-PCX-10)", () => {
+			const content = NextPromptWriter.generateWithFormatter(
+				PlainTextFormatter,
+				makeBootstrapContext(),
+			);
+			for (const old of [
+				"Summaries (read_file_layer for detail): src/a.ts\u00b7L1",
+				"Focus (read_unit): src/a.ts#run:1-9",
+			]) {
+				const prompt = content.replace(/^Load:.*$/m, old);
+				expect(prompt).toContain(old);
+				expect(NextPromptWriter.validate(prompt).valid).toBe(true);
+			}
+		});
+
 		it("delegates to the provided formatter", () => {
 			const ctx = makeBootstrapContext();
 			const content = NextPromptWriter.generateWithFormatter(PlainTextFormatter, ctx);

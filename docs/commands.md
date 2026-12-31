@@ -433,6 +433,9 @@ nothing. A plain word such as `helper` counts in a task only between backticks,
 and the output says so. A prompt focuses at most 5 units across all its tasks,
 so a unit marked `would focus` can still be crowded out by other tasks.
 
+A path copied from the prompt works as it is: `@src/utils.ts·L1` and
+`src/utils.ts#parseBody:10-48` both mean `src/utils.ts`.
+
 Each file is checked against the hash recorded when it was indexed:
 
 | Mark | Meaning |
@@ -697,7 +700,7 @@ dev-sesssion trim [--budget <n>] [--dry-run] [--yes]
 - **Budget mode** (`--budget N`): Automatically selects the largest files to exclude until the total token count is under `N`. Shows which files would be (or are) excluded.
 - **Interactive mode** (no `--budget`): Presents a multi-select list of all context files so you can choose which to exclude manually.
 
-Exclusions are saved to `.session/trim-overrides.json`. Every command that writes `NEXT_PROMPT.md` applies them, and so does `preview`: an excluded file is left out of the load lines, out of any `Focus (read_unit):` unit in it, and out of `context-manifest.json`. `trim` regenerates `NEXT_PROMPT.md` itself when one exists (not under `--dry-run`), so the change takes effect immediately.
+Exclusions are saved to `.session/trim-overrides.json`. Every command that writes `NEXT_PROMPT.md` applies them, and so does `preview`: an excluded file is left out of the load lines, out of any `Focus (read these lines):` unit in it, and out of `context-manifest.json`. `trim` regenerates `NEXT_PROMPT.md` itself when one exists (not under `--dry-run`), so the change takes effect immediately.
 
 Run `dev-sesssion advance` to clear all trim overrides and start fresh for the next chunk.
 
@@ -801,7 +804,7 @@ dev-sesssion mcp [--read-only]
 | `get_active_chunk` | Active chunk ID, title, and its tasks — each task's status the higher of what `PLAN_<n>.md` and `SESSION_STATE.md` record |
 | `list_context_files` | Files in `FILE_INDEX.md`, optionally filtered to a chunk |
 | `read_file_layer` | Render a file at layer 0 (summary), 1 (signatures), or 2 (full source) |
-| `read_unit` | Return one function, method, class or type by `path#id` — the refs on the prompt's `Focus (read_unit):` line. Reads the file as it is now, so the range is current even after edits |
+| `read_unit` | Return one function, method, class or type by `path#id` — the refs on the prompt's `Focus (read these lines):` line. Reads the file as it is now, so the range is current even after edits |
 | `query_index` | Query the ai-index by exactly one of tag, chunk, or layer |
 | `mark_task_done` | Mark a task of the active chunk done by exact text match; the next regenerated prompt counts it — disabled in read-only mode |
 | `get_next_prompt` | Read the raw contents of `NEXT_PROMPT.md` |

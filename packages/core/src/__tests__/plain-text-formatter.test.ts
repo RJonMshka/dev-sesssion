@@ -221,7 +221,7 @@ describe("PlainTextFormatter", () => {
 				const content = PlainTextFormatter.generatePrompt(ctx);
 
 				expect(content).toContain("Load full: packages/cli/src/file-1.ts");
-				expect(content).toContain("Summaries (read_file_layer for detail):");
+				expect(content).toContain("Summaries (npx dev-sesssion symbols <path> for detail):");
 				expect(content).toContain("packages/cli/src/file-0.ts·L0");
 				// The escalated file must not also appear in the summaries list.
 				expect(content).not.toContain("packages/cli/src/file-1.ts·L2");

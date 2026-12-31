@@ -8,6 +8,7 @@
  * @packageDocumentation
  */
 
+import { CLI_COMMAND } from "../adapters/session-loop.js";
 import type { ResolvedFileLayer } from "../calculators/layer-resolver.js";
 import type { FocusedUnit } from "../calculators/unit-focus.js";
 import type { ContextBudget } from "../schemas/context-budget.js";
@@ -178,8 +179,12 @@ export const LEGACY_LOAD_PREFIX = "Files to load:";
 /** Prefix introducing the layered full-source line. */
 export const LOAD_FULL_PREFIX = "Load full:";
 
-/** Prefix introducing the layered summary-only line. */
-export const SUMMARIES_PREFIX = "Summaries (read_file_layer for detail):";
+/**
+ * Prefix introducing the layered summary-only line. It names a CLI command and
+ * not the MCP `read_file_layer`, which most sessions are not connected to
+ * (REQ-PCX-8).
+ */
+export const SUMMARIES_PREFIX = `Summaries (${CLI_COMMAND} symbols <path> for detail):`;
 
 /**
  * Prefix introducing the active chunk's plan file, which holds its brief
@@ -196,9 +201,19 @@ export const NEW_FILES_PREFIX = "Not on disk yet:";
 
 /**
  * Prefix introducing the focused-units line (REQ-UNIT-13). Each reference is
- * `path#id:start-end`; everything before `#` is the file.
+ * `path#id:start-end`; everything before `#` is the file. The range is all an
+ * agent needs, so the line names no tool (REQ-PCX-9).
  */
-export const FOCUS_PREFIX = "Focus (read_unit):";
+export const FOCUS_PREFIX = "Focus (read these lines):";
+
+/**
+ * The summaries and focus prefixes 3.3.0 and older wrote, still accepted when
+ * reading a prompt (REQ-PCX-10).
+ */
+const OLDER_LAYERED_PREFIXES: readonly string[] = [
+	"Summaries (read_file_layer for detail):",
+	"Focus (read_unit):",
+];
 
 /**
  * Every prefix that can introduce file references in a generated prompt.
@@ -212,6 +227,7 @@ export const FOCUS_PREFIX = "Focus (read_unit):";
  */
 export const FILE_LOAD_PREFIXES: readonly string[] = [
 	LEGACY_LOAD_PREFIX,
+	...OLDER_LAYERED_PREFIXES,
 	FOCUS_PREFIX,
 	LOAD_FULL_PREFIX,
 	SUMMARIES_PREFIX,

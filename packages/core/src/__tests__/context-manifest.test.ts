@@ -174,7 +174,7 @@ describe("ContextManifest.build", () => {
 			token_cost: 10,
 		}));
 		const plan = LayerResolver.plan({ chunkFiles: many, alwaysIncludeFiles: [], tasks: [], index });
-		const prompt = `Project: p\nActive chunk: 1\nSummaries (read_file_layer for detail): ${many
+		const prompt = `Project: p\nActive chunk: 1\nSummaries (npx dev-sesssion symbols <path> for detail): ${many
 			.slice(0, 6)
 			.map((f) => `${f.filepath}·L0`)
 			.join(", ")}, +3 more`;

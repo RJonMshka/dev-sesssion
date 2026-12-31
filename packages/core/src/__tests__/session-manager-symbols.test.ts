@@ -13,6 +13,8 @@ import { CliError, PathValidator, SecurityError } from "@dev-session/security";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AiIndexBuilder } from "../annotation/ai-index-builder.js";
 import { AiIndexManager } from "../annotation/ai-index-manager.js";
+import type { ResolvedFileLayer } from "../calculators/layer-resolver.js";
+import { formatLayeredContextLines, SUMMARIES_PREFIX } from "../formatters/formatter-utils.js";
 import { SessionManager } from "../managers/session-manager.js";
 
 let root: string;
@@ -59,6 +61,30 @@ describe("SessionManager symbols facade", () => {
 		await writeIndex();
 		fs.writeFileSync(path.join(root, "src", "later.ts"), "export const x = 1;\n");
 		expect(() => SessionManager.create(root).symbolsForFile("src/later.ts")).toThrow(/not indexed/);
+	});
+
+	it("accepts a reference as the prompt writes it (REQ-SYM-29)", async () => {
+		await writeIndex();
+		const mgr = SessionManager.create(root);
+		const resolved = { filepath: "src/nums.ts", layer: 1 } as ResolvedFileLayer;
+		const [line = ""] = formatLayeredContextLines([resolved], (f) => `@${f}`, 6);
+		const ref = line.slice(SUMMARIES_PREFIX.length).trim();
+		expect(ref).toBe("@src/nums.ts\u00b7L1");
+		for (const written of [ref, "src/nums.ts#first:1-3"]) {
+			expect(mgr.symbolsForFile(written).path).toBe("src/nums.ts");
+		}
+		expect(() => mgr.symbolsForFile("@../x.ts")).toThrow(SecurityError);
+	});
+
+	it("says to open a file the index does not hold (REQ-SYM-30)", async () => {
+		await writeIndex();
+		try {
+			SessionManager.create(root).symbolsForFile("@CLAUDE.md\u00b7L1");
+			expect.unreachable();
+		} catch (e: unknown) {
+			expect((e as CliError).message).toBe("File is not indexed: CLAUDE.md");
+			expect((e as CliError).suggestion).toMatch(/open the file itself/i);
+		}
 	});
 
 	it("rejects a path outside the project root with a SecurityError (REQ-SYM-17)", async () => {

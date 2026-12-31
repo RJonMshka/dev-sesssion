@@ -71,7 +71,8 @@ describe("duplicate refs", () => {
 	});
 
 	it("reports a duplicate that spans two load lines (REQ-EVAL-3)", () => {
-		const prompt = "Load full: @src/a.ts\nSummaries (read_file_layer for detail): @src/a.ts·L1\n";
+		const prompt =
+			"Load full: @src/a.ts\nSummaries (npx dev-sesssion symbols <path> for detail): @src/a.ts·L1\n";
 		expect(duplicatePromptRefs(prompt)).toEqual(["src/a.ts"]);
 	});
 

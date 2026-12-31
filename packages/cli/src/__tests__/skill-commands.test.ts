@@ -7,7 +7,7 @@
  */
 
 import { renderPlanSkill } from "@dev-session/adapters";
-import { noPlanDirection, sessionLoopLines } from "@dev-session/core";
+import { noPlanDirection, SUMMARIES_PREFIX, sessionLoopLines } from "@dev-session/core";
 import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
 import { createProgram } from "../cli.js";
@@ -98,6 +98,13 @@ describe("init's no-plan direction", () => {
 			expect(findInvocations(text).length).toBeGreaterThanOrEqual(2);
 			expect(unresolved(text)).toEqual([]);
 		}
+	});
+});
+
+describe("the prompt's summaries line", () => {
+	it("names a command the CLI registers (REQ-PCX-8)", () => {
+		expect(findInvocations(SUMMARIES_PREFIX)).toHaveLength(1);
+		expect(unresolved(SUMMARIES_PREFIX)).toEqual([]);
 	});
 });
 

@@ -37,7 +37,7 @@ describe("extractDeclaredFiles", () => {
 
 	it("reads layered sections from REAL formatter output", () => {
 		// Feeding a hand-written "Summaries:" line would pass while the real
-		// formatter emits "Summaries (read_file_layer for detail):" with a
+		// formatter emits a longer prefix with a
 		// trailing layer marker. Generate the prompt instead of imagining it.
 		const lines = formatLayeredContextLines(
 			[
@@ -56,9 +56,10 @@ describe("extractDeclaredFiles", () => {
 		]);
 	});
 
-	it("strips the layer marker from summary paths", () => {
+	it("reads the lines 3.3.0 and older wrote (REQ-PCX-10)", () => {
 		const prompt = "Summaries (read_file_layer for detail): @src/b.ts\u00b7L1, @src/c.ts\u00b7L0\n";
 		expect(extractDeclaredFiles(prompt).sort()).toEqual(["src/b.ts", "src/c.ts"]);
+		expect(extractDeclaredFiles("Focus (read_unit): src/d.ts#run:1-9\n")).toEqual(["src/d.ts"]);
 	});
 
 	it("ignores the +N more summary and (none)", () => {
