@@ -240,18 +240,18 @@ can recognise them in a prompt — not so you can retype them into a formatter.
 | `LOAD_PREFIX` | `Load:` | The flat context line, and the `Load: (none)` fallback |
 | `LEGACY_LOAD_PREFIX` | `Files to load:` | The legacy `NextPromptWriter.generate()` path; still accepted when validating older prompts |
 | `LOAD_FULL_PREFIX` | `Load full:` | The layered section — layer-2 files, escalated by an active task |
-| `SUMMARIES_PREFIX` | `Summaries (read_file_layer for detail):` | The layered section — layer 0–1 files |
-| `FOCUS_PREFIX` | `Focus (read_unit):` | The layered section — code units the active tasks name, each as `path#id:start-end` |
+| `SUMMARIES_PREFIX` | `Summaries (npx dev-sesssion symbols <path> for detail):` | The layered section — layer 0–1 files |
+| `FOCUS_PREFIX` | `Focus (read these lines):` | The layered section — code units the active tasks name, each as `path#id:start-end` |
 | `PLAN_PREFIX` | `Plan:` | The active chunk's `.session/PLAN_<id>.md`, when the chunk has a `brief` |
 
 | Constant | Type | What it is |
 |---|---|---|
-| `FILE_LOAD_PREFIXES` | `readonly string[]` | All six, ordered most-specific-first so a prefix search cannot match a shorter entry by accident. `NextPromptWriter.validate()` accepts a line starting with any of them; `ReplayScorer` parses from the same list. |
+| `FILE_LOAD_PREFIXES` | `readonly string[]` | All six, and the summaries and focus lines as 3.3.0 and older wrote them, ordered most-specific-first so a prefix search cannot match a shorter entry by accident. `NextPromptWriter.validate()` accepts a line starting with any of them; `ReplayScorer` parses from the same list. |
 | `LAYER_SUFFIX_RE` | `RegExp` | Matches the `·L<n>` marker `formatLayeredContextLines` appends to each summary-line path. Strip it before treating a reference as a path. |
 
 The layered lines are built from these constants by
 `formatLayeredContextLines(resolved, ref, maxFiles, focus?)`. It returns a
-`Focus (read_unit):` line when units are focused, then a `Load full:` line, a
+`Focus (read these lines):` line when units are focused, then a `Load full:` line, a
 `Summaries (…):` line, or both. When there is nothing to load it falls back to
 `Load: (none)`. Pass `context.focusUnits` as `focus`; a formatter that omits it
 still produces valid output, just without the Focus line. A unit reference is

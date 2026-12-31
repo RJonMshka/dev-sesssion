@@ -291,7 +291,7 @@ When `ai-index.yaml` exists, each indexed file is assigned an effective layer:
 | 0 | Module summary + symbol names | Default for chunk files |
 | 1 | Public signatures | Always-include files; raised by `@ai-layer-default` |
 | 2 | Full source | Files referenced by an active task |
-| unit | One code unit's source, on a `Focus (read_unit):` line as `path#id:start-end` | Units an active task names by a code-shaped identifier (`parseBody`, `Store.add`), or by any identifier in backticks |
+| unit | One code unit's source, on a `Focus (read these lines):` line as `path#id:start-end` (`Focus (read_unit):` in 3.3.0 and older) | Units an active task names by a code-shaped identifier (`parseBody`, `Store.add`), or by any identifier in backticks |
 
 A task that names a unit loads that unit instead of escalating its file to
 layer 2. When the name is declared in more than one place, the tool loads

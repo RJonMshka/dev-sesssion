@@ -63,7 +63,7 @@ describe("update with code units", () => {
 
 		const focus = session(dir, "NEXT_PROMPT.md")
 			.split("\n")
-			.find((l) => l.startsWith("Focus (read_unit):"));
+			.find((l) => l.startsWith("Focus (read these lines):"));
 		expect(focus).toMatch(/src\/utils\.ts#add:\d+-\d+/);
 		expect(focus).toMatch(/src\/client\.ts#Client\.fetch:\d+-\d+/);
 	});

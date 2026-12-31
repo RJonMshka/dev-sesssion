@@ -108,7 +108,7 @@ describe("Focus refs", () => {
 	it("grounds a ref only against a unit with the same range (REQ-UNIT-27)", () => {
 		const rows = parseIndexUnits(INDEX);
 		expect(checkFocusGrounding(parseFocusRefs(prompt), rows)).toEqual(["src/b.ts#x~2:4-9"]);
-		const shifted = "Focus (read_unit): src/a.ts#Store.add:2-4\n";
+		const shifted = "Focus (read these lines): src/a.ts#Store.add:2-4\n";
 		expect(checkFocusGrounding(parseFocusRefs(shifted), rows)).toEqual(["src/a.ts#Store.add:2-4"]);
 	});
 

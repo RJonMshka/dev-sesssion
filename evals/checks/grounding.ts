@@ -17,6 +17,9 @@ import type { GroundingResult } from "../types.js";
  * Longest-first: `Load full:` must win over `Load:`.
  */
 const LOAD_PREFIXES: readonly string[] = [
+	"Summaries (npx dev-sesssion symbols <path> for detail):",
+	"Focus (read these lines):",
+	// 3.3.0 and older, which `pnpm eval` runs until the next release.
 	"Summaries (read_file_layer for detail):",
 	"Focus (read_unit):",
 	"Files to load:",

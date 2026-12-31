@@ -78,6 +78,24 @@ list of file references through one helper in `formatter-utils.ts`.
 while the line stays within 1,200 characters, and shall end with `+N more`
 naming how many it left out.
 
+### Lines that work without the MCP server (added 2026-12-31)
+
+The prompt said `Summaries (read_file_layer for detail):` and
+`Focus (read_unit):`. Both are MCP tools, and most sessions have no server
+connected, so the agent was told to call something it did not have. Whether a
+server is connected cannot be read reliably from the project, so the lines name
+what works either way.
+
+**REQ-PCX-8** — The summaries line shall name `npx dev-sesssion symbols <path>`
+as the way to get detail, and no MCP tool.
+
+**REQ-PCX-9** — The focus line shall tell the agent to read the lines it
+references, and name no MCP tool. *`symbols` never prints source, so it would be
+the wrong command here; the reference already carries the range.*
+
+**REQ-PCX-10** — The prompt validator and the replay scorer shall still accept
+both lines as written by 3.3.0 and older.
+
 ---
 
 ## Design
@@ -160,6 +178,8 @@ room for about 25 layered refs, which no DevNexus chunk exceeds.
 | REQ-PCX-5 | e2e | `init -y` on a phase with a goal: the prompt has `Plan: @.session/PLAN_1.md`; a checklist-only plan has no `Plan:` line; the writer accepts both |
 | REQ-PCX-6 | unit | Each formatter's flat load line for 30 files equals `formatRefList` over the same refs |
 | REQ-PCX-7 | unit | 11 short refs → all named; 200 refs → line ≤ 1,200 chars ending `+N more` with N exact |
+| REQ-PCX-8, 9 | unit | `formatter-utils.test.ts`: generated lines name the CLI command or none; `skill-commands.test.ts`: the command resolves against `createProgram()` |
+| REQ-PCX-10 | unit | `replay-scorer.test.ts`, `next-prompt-writer.test.ts`: prompts with the old lines |
 | REQ-PCX-7 | eval | DevNexus prompt recall for chunk 1 goes from 5/11 to 11/11 |
 
 ### What actually happened

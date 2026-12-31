@@ -72,7 +72,7 @@ function sessionDir(): ValidatedPath {
 function focusLine(): string | undefined {
 	return session("NEXT_PROMPT.md")
 		.split("\n")
-		.find((l) => l.startsWith("Focus (read_unit):"));
+		.find((l) => l.startsWith("Focus (read these lines):"));
 }
 
 /** Replaces chunk 1's tasks in PLAN_1.md. */

@@ -42,8 +42,8 @@ export interface ManifestSlice {
 	}[];
 }
 
-/** Prefix of the Focus line, per PROTOCOL.md. */
-export const FOCUS_PREFIX = "Focus (read_unit):";
+/** Prefixes of the Focus line, per PROTOCOL.md; the second is 3.3.0 and older. */
+export const FOCUS_PREFIXES = ["Focus (read these lines):", "Focus (read_unit):"] as const;
 
 /** One Focus reference: path, `#`, id, `:`, start, `-`, end. */
 const FOCUS_REF_RE = /^(.+?)#(.+):(\d+)-(\d+)$/;
@@ -169,10 +169,10 @@ export function parseFocusRefs(prompt: string): FocusRef[] {
 	const line = prompt
 		.split("\n")
 		.map((l) => l.trim())
-		.find((l) => l.startsWith(FOCUS_PREFIX));
+		.find((l) => FOCUS_PREFIXES.some((p) => l.startsWith(p)));
 	if (line === undefined) return [];
 	const refs: FocusRef[] = [];
-	for (const part of line.slice(FOCUS_PREFIX.length).split(",")) {
+	for (const part of line.slice(line.indexOf(":") + 1).split(",")) {
 		const m = FOCUS_REF_RE.exec(part.trim());
 		if (m?.[1] === undefined || m[2] === undefined) continue;
 		refs.push({ path: m[1], id: m[2], start: Number(m[3]), end: Number(m[4]) });

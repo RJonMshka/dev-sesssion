@@ -27,6 +27,7 @@ import type { AiIndex, FileEntry, ParsedUnit } from "../annotation/types.js";
 import { sliceLines } from "../annotation/unit-extractor.js";
 import { checkPlanFile, type PlanCheckReport } from "../parsers/plan-sources/check.js";
 import type { FileIndexEntry, PlanChunk, SessionState, Task } from "../schemas/index.js";
+import { normalizeRef } from "../verifiers/replay-scorer.js";
 import { FileIndexManager } from "./file-index-manager.js";
 import { PlanChunkManager } from "./plan-chunk-manager.js";
 import { SessionStateManager } from "./session-state-manager.js";
@@ -199,17 +200,24 @@ export class SessionManager {
 	 * @throws {CliError} If the index is missing or does not hold the file.
 	 */
 	symbolsForFile(relPath: string): SymbolFileReport {
-		const validated = PathValidator.safeResolvePath(relPath, this.projectRoot);
 		const index = this.loadIndex();
 		// Keyed against the root this command runs in, not index.project_root,
 		// so a moved checkout still finds its entries (REQ-SYM-18).
-		const key = path.relative(this.projectRoot, validated).replace(/\\/g, "/");
+		const keyOf = (p: string): string =>
+			path
+				.relative(this.projectRoot, PathValidator.safeResolvePath(p, this.projectRoot))
+				.replace(/\\/g, "/");
+		const asWritten = SymbolQuery.file(index, keyOf(relPath), this.projectRoot);
+		if (asWritten !== null) return asWritten;
+
+		// Perhaps copied from a prompt: `@src/a.ts·L1` (REQ-SYM-29).
+		const key = keyOf(normalizeRef(relPath) ?? relPath);
 		const report = SymbolQuery.file(index, key, this.projectRoot);
 		if (report === null) {
 			throw new CliError({
 				message: `File is not indexed: ${key}`,
 				suggestion:
-					"Run `dev-sesssion index` if the file is new; files the extractor does not parse have no entry.",
+					"Open the file itself. If it is new code, `npx dev-sesssion index` adds it; files the extractor does not parse never have an entry.",
 			});
 		}
 		return report;

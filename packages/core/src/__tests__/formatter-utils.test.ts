@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ContextBudgetCalculator } from "../calculators/context-budget-calculator.js";
 import type { ResolvedFileLayer } from "../calculators/layer-resolver.js";
+import type { FocusedUnit } from "../calculators/unit-focus.js";
 import {
 	FILE_LOAD_PREFIXES,
 	formatBudgetLine,
@@ -278,9 +279,20 @@ describe("formatLayeredContextLines", () => {
 		);
 
 		expect(lines[0]).toBe("Load full: src/full.ts");
-		expect(lines[1]).toContain("Summaries (read_file_layer for detail):");
+		expect(lines[1]).toContain("Summaries (npx dev-sesssion symbols <path> for detail):");
 		expect(lines[1]).toContain("src/sum.ts·L0");
 		expect(lines[1]).toContain("CLAUDE.md·L1");
+	});
+
+	it("names no MCP tool on any line (REQ-PCX-8, REQ-PCX-9)", () => {
+		const lines = formatLayeredContextLines(
+			[makeResolved("src/full.ts", 2, true), makeResolved("src/sum.ts", 0)],
+			(f) => f,
+			6,
+			[{ ref: "src/sum.ts#parse", filepath: "src/sum.ts", start: 3, end: 18 } as FocusedUnit],
+		);
+		expect(lines[0]).toBe("Focus (read these lines): src/sum.ts#parse:3-18");
+		expect(lines.join("\n")).not.toMatch(/read_unit|read_file_layer/);
 	});
 
 	it("applies the ref callback (e.g. @-mentions)", () => {

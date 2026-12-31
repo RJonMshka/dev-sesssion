@@ -79,7 +79,7 @@ export interface ReplayReport {
  * @param raw - A single comma-separated reference from a prompt line.
  * @returns The bare path, or `null` when the token is not a path.
  */
-function normalizeRef(raw: string): string | null {
+export function normalizeRef(raw: string): string | null {
 	let ref = raw.trim();
 	if (ref.length === 0) {
 		return null;
