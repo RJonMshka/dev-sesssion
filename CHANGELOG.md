@@ -1,3 +1,33 @@
+## [3.2.0](https://github.com/RJonMshka/dev-sesssion/compare/v3.1.1...v3.2.0) (2026-12-31)
+
+### Features
+
+* **eval:** handoff mode — one session, one task, the state checked for the next ([f18813c](https://github.com/RJonMshka/dev-sesssion/commit/f18813c52de9f4c717f4cbef169976a4cf0174f3))
+* **eval:** let the agent write inside its workspace, and make smoke prove it ([0c8049a](https://github.com/RJonMshka/dev-sesssion/commit/0c8049a2f64fca7d6eedaa3ab1c71236dee7b56b))
+* **eval:** pilot mode — task runs on a pinned target, records, pause and resume ([9d36f91](https://github.com/RJonMshka/dev-sesssion/commit/9d36f91d0f5bbfb108649985c077b5ec4d387528))
+* **eval:** run the agent and the judge on claude -p, not an API key ([7cd9bde](https://github.com/RJonMshka/dev-sesssion/commit/7cd9bde9a104f5a2dd1bcf67db94fba408e7bb2f))
+* **eval:** tasks on a real target, checked before any agent runs ([b38c4cb](https://github.com/RJonMshka/dev-sesssion/commit/b38c4cb6fa88c0c07cb47dfffe7e5f484e185864))
+* **eval:** test checks written before the work, against what agents then produce ([83529cb](https://github.com/RJonMshka/dev-sesssion/commit/83529cbdc5694198cb8d8c5f7afa2abfe54e5ef3))
+* **eval:** trial whether a check writer reports what it left loose ([d986c1e](https://github.com/RJonMshka/dev-sesssion/commit/d986c1edffb33856c838d212209e9cc6483c82de))
+* **eval:** trial whether an agent asks what a task leaves open ([dc590d6](https://github.com/RJonMshka/dev-sesssion/commit/dc590d61b3563bac9f3ee03faae6cebac456a3e6))
+* **plan:** track a phase's numbered Tasks list, and list tasks in status --json ([7952141](https://github.com/RJonMshka/dev-sesssion/commit/795214171b2b15073b97b1d049364f4ef0cb816c))
+
+### Bug Fixes
+
+* **eval:** a handoff agent can run the CLI its instructions name ([98fe54b](https://github.com/RJonMshka/dev-sesssion/commit/98fe54b89e26fd1be7f06e4247bd4d1f84f7f812))
+* **eval:** a run without --run-id resumes or starts the next number ([510ab5d](https://github.com/RJonMshka/dev-sesssion/commit/510ab5d40cb41e17a4ef4c3499c09b8b7e43afa0))
+* **eval:** handoff agents can type-check and test, and records keep the last reply ([0ec293e](https://github.com/RJonMshka/dev-sesssion/commit/0ec293eec441a612cab978c9032ec7d5bec8f65b))
+* **eval:** switch off the privacy plugin Claude Code 2.1.317 loads by default ([5cd19a9](https://github.com/RJonMshka/dev-sesssion/commit/5cd19a9a6a945f1428d7fe96f245b633f05c057e))
+* **eval:** switch off the three plugins Claude Code 2.1.356 loads by default ([f19eb15](https://github.com/RJonMshka/dev-sesssion/commit/f19eb1588661e4b4d3d227143f9fe9880f860749))
+
+### Documentation
+
+* **commands:** drop a stale compact line that contradicted its section ([b14df01](https://github.com/RJonMshka/dev-sesssion/commit/b14df01d14e60657c40ecaf22388efc6b181acb4))
+* **eval:** record the checks run, which hit the stop rule ([2a12239](https://github.com/RJonMshka/dev-sesssion/commit/2a12239866fbb91a473a39fdac76e163d0651085))
+* **eval:** record the open-questions run, which missed the required question ([56d7016](https://github.com/RJonMshka/dev-sesssion/commit/56d7016486a498e7b511c04261c9401b2d821df8))
+* **plan:** a handoff check before the pilot, and REQ-EVAL-49 amended for it ([a468585](https://github.com/RJonMshka/dev-sesssion/commit/a46858565ca25caa40eb7626380431621a31c217))
+* **plan:** run the agent tier on claude -p and the owner's subscription ([d2d8fdf](https://github.com/RJonMshka/dev-sesssion/commit/d2d8fdf1148afe675c42fb8bd836c0bc2e868030))
+
 ## [3.1.1](https://github.com/RJonMshka/dev-sesssion/compare/v3.1.0...v3.1.1) (2026-12-31)
 
 ### Bug Fixes
