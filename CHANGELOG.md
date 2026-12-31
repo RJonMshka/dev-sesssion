@@ -1,3 +1,14 @@
+## [3.3.0](https://github.com/RJonMshka/dev-sesssion/compare/v3.2.0...v3.3.0) (2026-12-31)
+
+### Features
+
+* **plan:** keep Phase 0, stored as chunk 0.5 ([e86f942](https://github.com/RJonMshka/dev-sesssion/commit/e86f9429a43f7cbd8f579dda55a42a9ef639ca32))
+* **plan:** read plans the way people write them ([8d65631](https://github.com/RJonMshka/dev-sesssion/commit/8d65631f2a5bd4e07265674b4f412e265ef573bc))
+
+### Documentation
+
+* **protocol:** dev-sesssion 3.2.0 and older cannot read a session that contains chunk 0.5 ([fc3e1b3](https://github.com/RJonMshka/dev-sesssion/commit/fc3e1b367f07eeee1f9367cb5300633f8ab40578))
+
 ## [3.2.0](https://github.com/RJonMshka/dev-sesssion/compare/v3.1.1...v3.2.0) (2026-12-31)
 
 ### Features
