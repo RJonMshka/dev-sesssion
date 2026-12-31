@@ -1,3 +1,17 @@
+## [3.4.0](https://github.com/RJonMshka/dev-sesssion/compare/v3.3.0...v3.4.0) (2026-12-31)
+
+### Features
+
+* **init:** suggest other plan files, such as docs/ROADMAP.md ([fc4644a](https://github.com/RJonMshka/dev-sesssion/commit/fc4644a7c96931cb652795f8fbdfd161206ef6f3))
+
+### Bug Fixes
+
+* **prompt:** the summaries and focus lines work without the MCP server ([5cd4004](https://github.com/RJonMshka/dev-sesssion/commit/5cd4004dd2510adfc47d82f2c90d2cebc9207c22))
+
+### Documentation
+
+* **plan:** status as of 3.3.0 ([093f7f7](https://github.com/RJonMshka/dev-sesssion/commit/093f7f72ec87ab72ace21f79cca3f1203147858c))
+
 ## [3.3.0](https://github.com/RJonMshka/dev-sesssion/compare/v3.2.0...v3.3.0) (2026-12-31)
 
 ### Features
