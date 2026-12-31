@@ -116,6 +116,18 @@ describe("dev-sesssion MCP server", () => {
 		await client.close();
 	});
 
+	it("takes a fractional chunk id wherever it takes a chunk (REQ-PS-41)", async () => {
+		seedSession();
+		const client = await connectClient();
+		const { tools } = await client.listTools();
+		const chunks = tools.flatMap((t) => {
+			const chunk = (t.inputSchema.properties as Record<string, { type?: string }> | undefined)
+				?.chunk;
+			return chunk === undefined ? [] : [chunk.type];
+		});
+		expect(chunks).toEqual(["number", "number"]);
+	});
+
 	it("read_unit returns one unit's source (REQ-UNIT-23)", async () => {
 		seedSession();
 		fs.mkdirSync(path.join(projectRoot, "src"));

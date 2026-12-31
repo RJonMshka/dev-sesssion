@@ -127,6 +127,7 @@ export function detectPlanSource(content: string): readonly PlanSourceCandidate[
  * @returns The selected source, its parse result, and the full ranking.
  * @throws {ParseError} If the content is empty, or if no source reaches
  *   {@link PLAN_SOURCE_MIN_CONFIDENCE}.
+ * @throws {CliError} If the source gives two chunks the same id.
  */
 export function parsePlan(content: string): PlanIngestResult {
 	if (content.trim().length === 0) {
@@ -143,7 +144,30 @@ export function parsePlan(content: string): PlanIngestResult {
 		});
 	}
 
-	return { source: best.source, result: best.source.parse(content), candidates };
+	const result = best.source.parse(content);
+	assertUniqueIds(best.source, result);
+	return { source: best.source, result, candidates };
+}
+
+/**
+ * Refuses a parse that numbers two chunks alike. Each chunk is written to
+ * `PLAN_<id>.md`, so the second would overwrite the first (REQ-PS-23).
+ *
+ * @param source - The source that parsed the plan.
+ * @param result - What it produced.
+ * @throws {CliError} If two chunks share an id.
+ */
+function assertUniqueIds(source: PlanSource, result: PlanParseResult): void {
+	const seen = new Set<number>();
+	for (const { chunk_id: id } of result.chunks) {
+		if (seen.has(id)) {
+			throw new CliError({
+				message: `Plan source "${source.name}" gave two chunks the id ${String(id)}.`,
+				suggestion: "Give each chunk in the plan its own number.",
+			});
+		}
+		seen.add(id);
+	}
 }
 
 /**

@@ -31,7 +31,7 @@ export const DEFAULT_MAX_PROMPT_LINES = 20;
  */
 export function formatCompletedChunksSummary(state: SessionState): string {
 	const keys = Object.keys(state.completed_chunks)
-		.map((k) => Number.parseInt(k, 10))
+		.map((k) => Number.parseFloat(k))
 		.filter((n) => !Number.isNaN(n))
 		.sort((a, b) => a - b);
 
@@ -45,7 +45,7 @@ export function formatCompletedChunksSummary(state: SessionState): string {
 
 	const first = keys[0] as number;
 	const last = keys[keys.length - 1] as number;
-	const isConsecutive = last - first === keys.length - 1;
+	const isConsecutive = keys.every(Number.isInteger) && last - first === keys.length - 1;
 
 	if (isConsecutive) {
 		return `Chunks ${String(first)}-${String(last)} done.`;

@@ -280,6 +280,14 @@ Java): "Tagged 1 file to chunks from the plan; 7766 left to the ai-index", then
 Python, Go, Java and Rust repos get no summaries and no unit focus, and nothing
 says so. Adding languages is a feature for later; saying so is this fix.
 
+**REQ-RUN-40** — Where `--chunk` is not given, `init` shall start at the
+lowest-numbered chunk that is not complete, or at the last chunk when all are.
+*Amends REQ-RUN-27's default. Added 2026-12-28: four of 13 real projects had
+their first phases ticked off, and got a first prompt saying "12/12 tasks done".*
+
+**REQ-RUN-41** — When `init` starts past the first chunk on its own, it shall name
+the chunk, say how many it recorded as completed, and name `--chunk`.
+
 **REQ-RUN-38** — When `init` builds the ai-index, it shall name the file types
 the ai-index reads, and say how many of the files it walked are of other types
 and so have no summaries.

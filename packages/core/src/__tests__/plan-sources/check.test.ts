@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	checkPlan,
 	describeExclusion,
+	describeTasks,
 	detectPlanSource,
 	parsePlan,
 } from "../../parsers/plan-sources/index.js";
@@ -70,6 +71,7 @@ describe("checkPlan — chunks", () => {
 				id: c.chunk_id,
 				title: c.title,
 				taskCount: c.tasks.length,
+				tasksFrom: "checkboxes",
 				hasBrief: c.brief !== undefined,
 				namedPaths: c.files ?? [],
 			})),
@@ -103,6 +105,25 @@ describe("checkPlan — ok", () => {
 		expect(checkPlan(LOSES_WORK).ok).toBe(false);
 	});
 
+	it("stays ok when every task of an excluded section is done (REQ-PS-39)", () => {
+		const plan = (box: string) => `## Setup\n- ${box} repo\n\n## Phase 1 — Auth\n- [ ] login\n`;
+		const done = checkPlan(plan("[x]"));
+		expect(done.excluded[0]).toMatchObject({ taskCount: 1, openTaskCount: 0 });
+		expect(done.ok).toBe(true);
+		expect(checkPlan(plan("[ ]")).ok).toBe(false);
+	});
+
+	it("is ok for a plan that starts at Phase 0 (REQ-PS-42)", () => {
+		const report = checkPlan(
+			"## Phase 0 — Setup\n- repo\n- CI\n\n## Phase 1 — Auth\n- [ ] login\n",
+		);
+		expect(report.chunks.map((c) => [c.id, c.taskCount])).toEqual([
+			[0.5, 2],
+			[1, 1],
+		]);
+		expect(report.ok).toBe(true);
+	});
+
 	it("stays ok when only a task-free section is excluded (REQ-PLA-4)", () => {
 		const content = "## Overview\nProse only.\n\n## Chunk 1 — Auth\n- [ ] login\n";
 		const report = checkPlan(content);
@@ -112,17 +133,33 @@ describe("checkPlan — ok", () => {
 	});
 
 	it("is not ok when a chunk has no tasks, and names it and the task form (REQ-ORC-10)", () => {
-		// A milestones plan as people write it: bullets, no checkboxes.
 		const content =
-			"## Milestone 1 — Login\n\n* Build login page\n* Wire auth\n\n## Milestone 2 — Billing\n\n- [ ] stripe\n";
+			"## Milestone 1 — Login\n\nBuild the page, then wire auth.\n\n## Milestone 2 — Billing\n\n- [ ] stripe\n";
 		const report = checkPlan(content);
 
-		expect(report.chunks.map((c) => c.taskCount)).toEqual([0, 1]);
+		expect(report.chunks.map((c) => c.tasksFrom)).toEqual(["whole-chunk", "checkboxes"]);
 		expect(report.ok).toBe(false);
 		const warning = report.warnings.find((w) => w.includes("Login"));
 		expect(warning).toBeDefined();
 		expect(warning).toContain("- [ ]");
 		expect(report.warnings.some((w) => w.includes("Billing"))).toBe(false);
+	});
+
+	it("is ok for bullets under a milestone, and says so (REQ-PS-33, REQ-PS-37)", () => {
+		const report = checkPlan("## Milestone 1 — Login\n\n* Build login page\n* Wire auth\n");
+
+		expect(report.chunks[0]).toMatchObject({ taskCount: 2, tasksFrom: "list" });
+		expect(report.ok).toBe(true);
+		expect(describeTasks(2, "list")).toBe("2 tasks from its bullets");
+		expect(describeTasks(1, "checkboxes")).toBe("1 task");
+	});
+
+	it("is not ok for bare numbered prose, which has no tasks at all (REQ-ORC-10)", () => {
+		const report = checkPlan("## 1. Purpose\n\nProse.\n\n## 2. Risks\n\nProse.\n");
+
+		expect(report.ok).toBe(false);
+		expect(report.chunks[0]).not.toHaveProperty("tasksFrom");
+		expect(report.warnings).toHaveLength(2);
 	});
 
 	it("is not ok for empty content (REQ-PLA-4)", () => {
@@ -135,7 +172,7 @@ describe("checkPlan — ok", () => {
 
 describe("describeExclusion", () => {
 	it("names a reason for each exclusion kind (REQ-PS-20)", () => {
-		expect(describeExclusion("unrepresentable-id")).toMatch(/start at 1/);
+		expect(describeExclusion("unrepresentable-id")).toMatch(/above 0/);
 		expect(describeExclusion("no-position-declared")).toMatch(/declares no chunk number/);
 	});
 });

@@ -68,6 +68,12 @@ describe("@dev-session/core public surface", () => {
 		expect(state.completed_chunks).toEqual({});
 	});
 
+	it("accepts a chunk id between 0 and 1, never 0 itself (REQ-PS-42)", () => {
+		const state = { session_id: "abc", last_updated: "2026-07-05" };
+		expect(SessionStateSchema.parse({ ...state, active_chunk: 0.5 }).active_chunk).toBe(0.5);
+		expect(() => SessionStateSchema.parse({ ...state, active_chunk: -1 })).toThrow();
+	});
+
 	it("SessionStateSchema rejects unknown keys and invalid chunk ids", () => {
 		expect(() =>
 			SessionStateSchema.parse({

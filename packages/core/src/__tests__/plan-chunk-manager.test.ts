@@ -311,6 +311,25 @@ describe("PlanChunkManager.startAt (LLD-first-run.md)", () => {
 		expect(start.completedIds).toEqual([]);
 	});
 
+	it("starts at the first chunk with work left, or the last when none has (REQ-RUN-40)", () => {
+		const done = { text: "t", status: "done" as const };
+		const open = { text: "u", status: "todo" as const };
+		const plan = [
+			{ chunk_id: 3, title: "c", depends_on: [], tasks: [open] },
+			{ chunk_id: 1, title: "a", depends_on: [], tasks: [done] },
+			{ chunk_id: 2, title: "b", depends_on: [], tasks: [done, done] },
+		];
+		expect(PlanChunkManager.startAt(plan)).toMatchObject({
+			active: { chunk_id: 3 },
+			completedIds: [1, 2],
+		});
+		// A chunk that lists nothing is not known to be done.
+		const unknown = plan.map((c) => (c.chunk_id === 2 ? { ...c, tasks: [] } : c));
+		expect(PlanChunkManager.startAt(unknown).active.chunk_id).toBe(2);
+		const finished = plan.map((c) => ({ ...c, tasks: [done] }));
+		expect(PlanChunkManager.startAt(finished).active.chunk_id).toBe(3);
+	});
+
 	it("starts at the named chunk and completes every lower id (REQ-RUN-27, REQ-RUN-28)", () => {
 		const start = PlanChunkManager.startAt(chunks, 3.5);
 		expect(start.active.chunk_id).toBe(3.5);

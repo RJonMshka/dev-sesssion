@@ -291,7 +291,7 @@ text, and the higher status wins (`done` > `in-progress` > `todo`). Pure; it
 never rewrites `PLAN_<n>.md`.
 
 `PlanChunkManager.startAt(chunks, chunkId?)` returns `{ active, completedIds }`
-for a session starting at `chunkId` (the lowest-numbered when omitted), and
+for a session starting at `chunkId` (when omitted, the lowest-numbered with work left), and
 throws `CliError` naming the defined ids when `chunkId` is not one.
 
 `PlanChunkManager.nextAfter(chunks, chunkId)` returns the chunk with the lowest
@@ -500,11 +500,13 @@ const { source, result, candidates } = parsePlan(planMarkdown);
 result.chunks;    // PlanChunk[] — the seam; unchanged by which source parsed
 result.excluded;  // sections recognized but not emitted, with line + task count
 result.warnings;  // e.g. dependencies on chunk ids this document does not define
+result.taskOrigins; // optional Map: chunk id → "checkboxes", "table", "whole-chunk", …
 ```
 
 `parsePlan` throws `ParseError` if the document is empty, or if no source reaches
 `PLAN_SOURCE_MIN_CONFIDENCE` — the message names every candidate and its score
-rather than silently picking one. `PlanParser.fromMarkdown` remains available and
+rather than silently picking one. It throws `CliError` if a source gives two
+chunks the same id, since the second would overwrite the first. `PlanParser.fromMarkdown` remains available and
 returns just the chunks.
 
 Inspect `result.excluded` before treating a parse as complete: a section is
@@ -513,7 +515,8 @@ and worth surfacing when the section contains tasks.
 
 To check a plan without ingesting it, `checkPlan` returns the same facts as one
 report that never throws for plan content — `ok` is false when the plan yields
-no chunks, no source recognizes it, or a skipped section holds tasks. It backs
+no chunks, no source recognizes it, a skipped section holds open tasks, or a
+chunk lists none. It backs
 `dev-sesssion plan check`.
 
 ```ts
@@ -522,7 +525,7 @@ import { checkPlan } from "@dev-session/core";
 const report = checkPlan(planMarkdown);
 report.ok;          // false → init would get nothing, or drop tasks
 report.source;      // { name, confidence } | null
-report.chunks;      // [{ id, title, taskCount, hasBrief, namedPaths }]
+report.chunks;      // [{ id, title, taskCount, tasksFrom?, hasBrief, namedPaths }]
 ```
 
 When there is no plan at all, `noPlanDirection({ placeholder })` is the text

@@ -5,7 +5,7 @@
  */
 
 export type { PlanCheckCandidate, PlanCheckChunk, PlanCheckReport } from "./check.js";
-export { checkPlan, checkPlanFile, describeExclusion } from "./check.js";
+export { checkPlan, checkPlanFile, describeExclusion, describeTasks, losesWork } from "./check.js";
 export type { NoPlanDirectionOptions } from "./direction.js";
 export {
 	CHUNK_HEADING_SHAPE,
@@ -33,4 +33,5 @@ export type {
 	PlanParseResult,
 	PlanSource,
 	PlanSourceDetection,
+	TaskOrigin,
 } from "./types.js";

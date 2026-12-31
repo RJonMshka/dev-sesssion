@@ -53,7 +53,7 @@ export const SessionStateSchema = z
 		 * Fractional ids (`3.5`) are permitted, matching `PlanChunkSchema.chunk_id`,
 		 * so an interstitial chunk can be made active without renumbering the plan.
 		 */
-		active_chunk: z.number().min(1),
+		active_chunk: z.number().positive(),
 		/** A unique identifier for this session (typically UUID v4). */
 		session_id: z.string().min(1),
 		/** ISO 8601 date string of the last update to this state file. */

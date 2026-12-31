@@ -211,7 +211,7 @@ describe("dev-sesssion advance", () => {
 		writePackageJson(tmpDir);
 		fs.writeFileSync(
 			path.join(tmpDir, "PLAN.md"),
-			"# Plan\n\n## Chunk 1 — Login\n\n* Build login page\n\n## Chunk 2 — Billing\n\n- [ ] Add stripe\n",
+			"# Plan\n\n## 1. Login\n\nBuild the login page.\n\n## 2. Billing\n\n- [ ] Add stripe\n",
 		);
 		expect((await runCli(["init", "--yes", "--cwd", tmpDir])).ok).toBe(true);
 
@@ -228,7 +228,7 @@ describe("dev-sesssion advance", () => {
 		writePackageJson(tmpDir);
 		fs.writeFileSync(
 			path.join(tmpDir, "PLAN.md"),
-			"# Plan\n\n## Chunk 1 — Login\n\n* Build login page\n\n## Chunk 2 — Billing\n\n- [ ] Add stripe\n",
+			"# Plan\n\n## 1. Login\n\nBuild the login page.\n\n## 2. Billing\n\n- [ ] Add stripe\n",
 		);
 		expect((await runCli(["init", "--yes", "--cwd", tmpDir])).ok).toBe(true);
 

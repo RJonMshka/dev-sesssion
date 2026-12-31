@@ -12,7 +12,7 @@
 import * as fs from "node:fs";
 import { CliError, isParseError, PathValidator } from "@dev-session/security";
 import { detectPlanSource, type PlanSourceCandidate, parsePlan } from "./registry.js";
-import type { ExcludedSection, ExclusionReason } from "./types.js";
+import type { ExcludedSection, ExclusionReason, TaskOrigin } from "./types.js";
 
 /** One chunk as a plan check reports it (REQ-PLA-2). */
 export interface PlanCheckChunk {
@@ -20,8 +20,10 @@ export interface PlanCheckChunk {
 	readonly id: number;
 	/** The chunk's title. */
 	readonly title: string;
-	/** How many task checkboxes the chunk holds. */
+	/** How many tasks the chunk holds. */
 	readonly taskCount: number;
+	/** What they were read from; absent when there are none, or the source does not say (REQ-PS-37). */
+	readonly tasksFrom?: TaskOrigin;
 	/** Whether the section says anything besides its tasks — a goal, steps, files. */
 	readonly hasBrief: boolean;
 	/** Repository paths the section names outside its tasks. */
@@ -61,9 +63,49 @@ export interface PlanCheckReport {
  * @returns One sentence.
  */
 export function describeExclusion(reason: ExclusionReason): string {
-	return reason === "unrepresentable-id"
-		? "chunk ids start at 1, so a chunk numbered below 1 cannot be stored."
-		: "the heading declares no chunk number.";
+	switch (reason) {
+		case "unrepresentable-id":
+			return "chunk ids must be above 0, so its number cannot be stored.";
+		case "other-numbering":
+			return "its number belongs to another list than the chunks' numbers.";
+		case "no-position-declared":
+			return "the heading declares no chunk number.";
+	}
+}
+
+const ORIGIN_TEXT: Readonly<Record<TaskOrigin, string>> = {
+	checkboxes: "from checkboxes",
+	"numbered-list": "from its numbered Tasks list",
+	"labelled-list": "from its list of deliverables or steps",
+	"task-headings": "from its Task headings",
+	table: "from its task table",
+	list: "from its bullets",
+	"whole-chunk": "the chunk itself, which lists none",
+};
+
+/**
+ * Says how many tasks a chunk has and where they were read (REQ-PS-37).
+ *
+ * @param count - The number of tasks.
+ * @param origin - What they were read from, when known.
+ * @returns For example `4 tasks from its task table`.
+ */
+export function describeTasks(count: number, origin: TaskOrigin | undefined): string {
+	const tasks = `${count} task${count === 1 ? "" : "s"}`;
+	// Checkboxes are the documented form, so they go without saying.
+	if (origin === undefined || origin === "checkboxes") return tasks;
+	return `${tasks}${origin === "whole-chunk" ? ": " : " "}${ORIGIN_TEXT[origin]}`;
+}
+
+/**
+ * Whether leaving a section out of the plan loses work: tasks that are all
+ * done are only history (REQ-PS-39).
+ *
+ * @param section - An excluded section.
+ * @returns True when it holds a task that is not done.
+ */
+export function losesWork(section: ExcludedSection): boolean {
+	return (section.openTaskCount ?? section.taskCount) > 0;
 }
 
 /**
@@ -73,7 +115,11 @@ export function describeExclusion(reason: ExclusionReason): string {
  * @returns One warning line.
  */
 export function describeEmptyChunk(chunk: PlanCheckChunk): string {
-	return `Chunk ${String(chunk.id)} (${chunk.title}) has no tasks, so advance would have nothing to check. Write each task as a checkbox: - [ ] <task>`;
+	const consequence =
+		chunk.taskCount === 0
+			? "has no tasks, so advance would have nothing to check"
+			: "lists no tasks, so the whole chunk is one task";
+	return `Chunk ${String(chunk.id)} (${chunk.title}) ${consequence}. Write each task as a checkbox: - [ ] <task>`;
 }
 
 /**
@@ -115,19 +161,23 @@ export function checkPlan(content: string): PlanCheckReport {
 
 	const { source, result, candidates } = ingest;
 	const best = candidates.find((c) => c.source === source);
-	const chunks = result.chunks.map((c) => ({
-		id: c.chunk_id,
-		title: c.title,
-		taskCount: c.tasks.length,
-		hasBrief: c.brief !== undefined,
-		namedPaths: c.files ?? [],
-	}));
-	const losesWork = result.excluded.some((e) => e.taskCount > 0);
-	// REQ-ORC-10: a chunk with no tasks would pass advance at once.
-	const empty = chunks.filter((c) => c.taskCount === 0);
+	const chunks = result.chunks.map((c) => {
+		const origin = result.taskOrigins?.get(c.chunk_id);
+		return {
+			id: c.chunk_id,
+			title: c.title,
+			taskCount: c.tasks.length,
+			...(origin !== undefined ? { tasksFrom: origin } : {}),
+			hasBrief: c.brief !== undefined,
+			namedPaths: c.files ?? [],
+		};
+	});
+	const dropsWork = result.excluded.some(losesWork);
+	// REQ-ORC-10: advance has nothing, or only the chunk itself, to check.
+	const empty = chunks.filter((c) => c.taskCount === 0 || c.tasksFrom === "whole-chunk");
 
 	return {
-		ok: chunks.length > 0 && !losesWork && empty.length === 0,
+		ok: chunks.length > 0 && !dropsWork && empty.length === 0,
 		source: { name: source.name, confidence: best?.detection.confidence ?? 0 },
 		candidates: toCandidates(candidates),
 		chunks,

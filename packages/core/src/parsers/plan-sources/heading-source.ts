@@ -1,378 +1,338 @@
 /**
- * The heading plan source — splits a document on whichever heading depth
- * carries its chunks.
+ * The heading plan source — splits a document on the headings that carry its
+ * chunks.
  *
- * Supersedes the fixed `## `-only rule in `plan-parser.ts`. The depth is chosen
- * from a census of the document rather than assumed, so plans written in h1 or
- * h3, and plans whose sections are called Phase or Step rather than Chunk, are
- * parsed instead of yielding nothing.
+ * Which headings those are is decided in `groups.ts`, and what in a section is
+ * a task in `tasks.ts`; this module numbers the chunks and reports what it
+ * left out.
  *
  * @packageDocumentation
  */
 
-import type { PlanChunk, Task } from "../../schemas/index.js";
+import { type PlanChunk, type Task, TaskStatus } from "../../schemas/index.js";
 import { extractBrief } from "./brief.js";
 import { extractFileRefs } from "./file-refs.js";
 import {
-	buildDependsPattern,
+	chooseGroup,
+	type HeadingGroup,
+	listHeadings,
+	type PlanHeading,
+	sectionBody,
+	wholeChunkTask,
+} from "./groups.js";
+import {
 	isRepresentableChunkId,
-	numberedTasks,
-	parseDeclaredPosition,
-	parseDependencies,
 	parseEstSessions,
-	parseHeading,
 	parseTaskLine,
 	type ScannedLine,
 	scanLines,
 } from "./markdown-utils.js";
-import type { ExcludedSection, PlanParseResult, PlanSource, PlanSourceDetection } from "./types.js";
+import { parseDependencyLabels, plainHeading } from "./positions.js";
+import { checkboxTasks, sectionTasks } from "./tasks.js";
+import type {
+	ExcludedSection,
+	PlanParseResult,
+	PlanSource,
+	PlanSourceDetection,
+	TaskOrigin,
+} from "./types.js";
 
-// ---------------------------------------------------------------------------
-// Internal model
-// ---------------------------------------------------------------------------
-
-/** A heading section, with the lines that belong to it. */
+/** A heading and the lines under it. */
 interface Section {
-	readonly heading: string;
-	readonly line: number;
-	/** Body lines with fence state kept, so file references can be read (REQ-IDX-12). */
-	readonly bodyLines: readonly ScannedLine[];
-	readonly declaredValue: number | undefined;
-	readonly declaredTitle: string | undefined;
-	/**
-	 * `false` for a section opened by a heading shallower than the split depth.
-	 * Such a section is never a chunk; it is tracked only so work sitting under
-	 * it can be reported rather than silently dropped.
-	 */
-	readonly atSplitDepth: boolean;
+	readonly heading: PlanHeading;
+	readonly body: readonly ScannedLine[];
+	/** How many checkboxes the body holds. */
+	readonly taskCount: number;
+	/** How many of them are not done. */
+	readonly openTaskCount: number;
 }
 
-/** Per-depth heading counts used to choose the split depth. */
-interface DepthCensus {
-	/** Total headings seen at this depth. */
-	count: number;
-	/** How many of them declare a position. */
-	declaring: number;
+/** A section that becomes a chunk. */
+interface NumberedSection extends Section {
+	readonly id: number;
+	readonly title: string;
 }
 
-// ---------------------------------------------------------------------------
-// Depth selection
-// ---------------------------------------------------------------------------
+/** A section's dependencies as written, resolved once every chunk has an id. */
+interface Built {
+	readonly chunk: PlanChunk;
+	readonly label: string | undefined;
+	readonly dependsOn: readonly string[];
+}
 
 /**
- * Census the document's headings by depth, skipping fenced code blocks.
+ * The depth to split on when no heading declares a position: the shallowest
+ * that occurs more than once, else the shallowest (REQ-PS-5).
  *
- * @param content - The raw plan document.
- * @returns A map from heading depth to its counts.
+ * @param headings - Every heading of the document; at least one.
+ * @returns The depth.
  */
-function censusDepths(content: string): Map<number, DepthCensus> {
-	const census = new Map<number, DepthCensus>();
-
-	for (const line of scanLines(content)) {
-		if (line.inFence) {
-			continue;
-		}
-		const heading = parseHeading(line.trimmed);
-		if (heading === undefined) {
-			continue;
-		}
-
-		const entry = census.get(heading.depth) ?? { count: 0, declaring: 0 };
-		entry.count++;
-		if (parseDeclaredPosition(heading.text) !== undefined) {
-			entry.declaring++;
-		}
-		census.set(heading.depth, entry);
-	}
-
-	return census;
+function plainDepth(headings: readonly PlanHeading[]): number {
+	const depths = headings.map((h) => h.depth).sort((a, b) => a - b);
+	return depths.find((d, i) => depths[i + 1] === d) ?? depths[0] ?? 1;
 }
 
 /**
- * Choose the heading depth that carries the document's chunks.
+ * Counts tasks, and those not done.
  *
- * Where any depth has position-declaring headings, the depth with the most of
- * them wins, ties going to the shallowest (REQ-PS-4). Otherwise the shallowest
- * depth occurring more than once wins, falling back to the shallowest depth
- * present (REQ-PS-5).
- *
- * The declaring-count rule comes first because `### Tasks` repeated under every
- * chunk outnumbers the chunk headings themselves in most real plans, and
- * because a document's first two lines are often both h1.
- *
- * @param census - The per-depth counts from {@link censusDepths}.
- * @returns The chosen depth, or `undefined` if the document has no headings.
+ * @param tasks - The tasks.
+ * @returns Both counts.
  */
-function chooseSplitDepth(census: Map<number, DepthCensus>): number | undefined {
-	const depths = [...census.keys()].sort((a, b) => a - b);
-	if (depths.length === 0) {
-		return undefined;
-	}
-
-	let best: number | undefined;
-	for (const depth of depths) {
-		const entry = census.get(depth);
-		if (entry === undefined || entry.declaring === 0) {
-			continue;
-		}
-		// Ascending iteration means a strict `>` keeps the shallowest on a tie.
-		if (best === undefined || entry.declaring > (census.get(best)?.declaring ?? 0)) {
-			best = depth;
-		}
-	}
-	if (best !== undefined) {
-		return best;
-	}
-
-	return depths.find((depth) => (census.get(depth)?.count ?? 0) > 1) ?? depths[0];
+function countTasks(tasks: readonly Task[]): Pick<Section, "taskCount" | "openTaskCount"> {
+	return {
+		taskCount: tasks.length,
+		openTaskCount: tasks.filter((t) => t.status !== TaskStatus.DONE).length,
+	};
 }
 
-// ---------------------------------------------------------------------------
-// Sectioning
-// ---------------------------------------------------------------------------
-
 /**
- * Split a document into sections at the given heading depth.
+ * Splits a document at `depth`. A shallower heading ends a section and opens
+ * its own; a deeper one stays inside (REQ-PS-19).
  *
- * A heading *shallower* than the split depth is a parent heading: it closes the
- * open section rather than extending it. Without that rule, an `## Notes` after
- * a run of `###` chunks has its tasks silently appended to the last chunk —
- * mis-attribution of exactly the kind REQ-IDX-3 fixed for `FILE_INDEX.md`.
- * Deeper headings are children and stay inside their section.
- *
- * Content before the first section heading is discarded, as it is document
- * scaffolding rather than plan content.
- *
- * @param content - The raw plan document.
- * @param splitDepth - The heading depth that opens a section.
+ * @param headings - Every heading of the document.
+ * @param lines - The document.
+ * @param depth - The split depth.
  * @returns The sections, in document order.
  */
-function collectSections(content: string, splitDepth: number): Section[] {
-	const sections: Section[] = [];
-	let heading: string | undefined;
-	let headingLine = 0;
-	let atSplitDepth = false;
-	let body: ScannedLine[] = [];
-
-	const flush = (): void => {
-		if (heading === undefined) {
-			return;
-		}
-		const declared = parseDeclaredPosition(heading);
-		sections.push({
-			heading,
-			line: headingLine,
-			bodyLines: body,
-			declaredValue: declared?.value,
-			declaredTitle: declared?.title,
-			atSplitDepth,
+function splitAt(
+	headings: readonly PlanHeading[],
+	lines: readonly ScannedLine[],
+	depth: number,
+): Section[] {
+	return headings
+		.filter((h) => h.depth <= depth)
+		.map((heading) => {
+			const body = sectionBody(heading, headings, lines, depth);
+			return { heading, body, ...countTasks(checkboxTasks(body).tasks) };
 		});
-		heading = undefined;
-		body = [];
-	};
-
-	for (const line of scanLines(content)) {
-		const parsed = line.inFence ? undefined : parseHeading(line.trimmed);
-
-		if (parsed !== undefined && parsed.depth <= splitDepth) {
-			flush();
-			heading = parsed.text;
-			headingLine = line.lineNumber;
-			atSplitDepth = parsed.depth === splitDepth;
-			continue;
-		}
-
-		if (heading !== undefined) {
-			body.push(line);
-		}
-	}
-
-	flush();
-	return sections;
 }
 
 /**
- * Read a section's body for tasks, dependencies, and its session estimate.
+ * Whether the group's positions cannot serve as chunk ids, so its chunks are
+ * numbered in document order (REQ-PS-29).
  *
- * @param section - The section to read.
- * @param dependsPattern - The document's dependency matcher.
- * @returns The section's tasks, declared dependencies, and estimate.
+ * @param group - The chosen group.
+ * @returns True for repeated numbers, letters, mixed codes, or codes from 0.
  */
-function readBody(
-	section: Section,
-	dependsPattern: RegExp,
-): { tasks: Task[]; dependsOn: number[]; estSessions: number | undefined } {
-	// A numbered `Tasks` list wins over checkboxes, which are then done criteria (REQ-PS-21, -22).
-	const numbered = numberedTasks(section.bodyLines);
-	const tasks: Task[] = numbered ?? [];
-	let dependsOn: number[] = [];
-	let estSessions: number | undefined;
+function needsOrder(group: HeadingGroup): boolean {
+	const positions = group.members.flatMap((m) => m.position ?? []);
+	const values = positions.map((p) => p.value);
+	const letters = new Set(positions.map((p) => (p.kind === "code" ? p.label[0] : "")));
+	return (
+		values.includes(undefined) ||
+		letters.size > 1 ||
+		new Set(values).size < values.length ||
+		// Unlike "Phase 0", no earlier version gave these an id to keep.
+		(positions[0]?.kind === "code" && values.includes(0))
+	);
+}
 
-	for (const { trimmed: line } of section.bodyLines) {
-		const task = parseTaskLine(line);
-		if (task !== undefined) {
-			if (numbered === undefined) tasks.push(task);
-			continue;
-		}
+/**
+ * The id for a chunk the plan numbers 0. Tag 0 in `FILE_INDEX.md` means "always
+ * include", so it gets a fraction below every other id (REQ-PS-42).
+ *
+ * @param group - The chosen group.
+ * @returns 0.5, or less when the plan has an id that low.
+ */
+function zeroId(group: HeadingGroup): number {
+	const others = group.members.flatMap((m) => (m.position?.value ? [m.position.value] : []));
+	return Math.min(1, ...others) / 2;
+}
 
-		if (dependsOn.length === 0) {
-			const deps = parseDependencies(line, dependsPattern);
-			if (deps.length > 0) {
-				dependsOn = deps;
+/**
+ * Picks the sections that are chunks and gives each its id.
+ *
+ * @param sections - The document's sections.
+ * @param group - The chosen numbering, or `undefined` when there is none.
+ * @param depth - The split depth.
+ * @param inOrder - Whether to number in document order.
+ * @returns The chunks' sections, in document order.
+ */
+function numberSections(
+	sections: readonly Section[],
+	group: HeadingGroup | undefined,
+	depth: number,
+	inOrder: boolean,
+): NumberedSection[] {
+	const members = new Set(group?.members);
+	if (group !== undefined && !inOrder) {
+		const zero = zeroId(group);
+		return sections.flatMap((s) => {
+			const { position } = s.heading;
+			if (position?.value === undefined || !members.has(s.heading)) return [];
+			return position.value === 0
+				? [{ ...s, id: zero, title: plainHeading(s.heading.text) }]
+				: [{ ...s, id: position.value, title: position.title }];
+		});
+	}
+	return sections
+		.filter((s) =>
+			group === undefined ? s.heading.depth === depth : members.has(s.heading) || s.taskCount > 0,
+		)
+		.map((s, i) => ({ ...s, id: i + 1, title: plainHeading(s.heading.text) }));
+}
+
+/**
+ * Reports the sections that did not become chunks (REQ-PS-10). A shallower
+ * heading is reported only when it holds tasks, which separates a document
+ * title from work that would otherwise vanish.
+ *
+ * @param sections - The document's sections.
+ * @param chunks - The ones that became chunks.
+ * @param depth - The split depth.
+ * @returns The exclusions, in document order.
+ */
+function listExcluded(
+	sections: readonly Section[],
+	chunks: readonly NumberedSection[],
+	depth: number,
+): ExcludedSection[] {
+	const used = new Set(chunks.map((c) => c.heading));
+	return sections
+		.filter((s) => !used.has(s.heading) && (s.heading.depth === depth || s.taskCount > 0))
+		.map((s) => {
+			return {
+				heading: s.heading.text,
+				line: s.heading.index + 1,
+				taskCount: s.taskCount,
+				openTaskCount: s.openTaskCount,
+				reason: s.heading.position === undefined ? "no-position-declared" : "other-numbering",
+			};
+		});
+}
+
+/**
+ * Builds a chunk from its section, its dependencies still as written.
+ *
+ * @param section - The numbered section.
+ * @param isMember - Whether the plan's own numbering names it.
+ * @returns The chunk, and what its tasks were read from.
+ */
+function buildChunk(
+	section: NumberedSection,
+	isMember: boolean,
+): Built & { readonly origin: TaskOrigin | undefined } {
+	const { heading, body, id, title } = section;
+	const { tasks, origin, taskLines } = sectionTasks(
+		body,
+		heading.text,
+		isMember && wholeChunkTask(heading) !== undefined ? title : undefined,
+	);
+	const rest = body.filter((l) => !taskLines.has(l));
+	const files = extractFileRefs(rest);
+	// Outside the checkbox rule, a section's checkboxes are done criteria (REQ-PS-22).
+	const brief = extractBrief(rest, { keepCheckboxes: true });
+	const estSessions = rest.map((l) => parseEstSessions(l.trimmed)).find((n) => n !== undefined);
+	return {
+		origin,
+		label: heading.position?.label,
+		dependsOn:
+			rest.map((l) => parseDependencyLabels(l.trimmed)).find((labels) => labels.length > 0) ?? [],
+		chunk: {
+			chunk_id: id,
+			title,
+			depends_on: [],
+			tasks,
+			// Absent rather than empty, so a plan naming no files writes no key.
+			...(files.length > 0 ? { files } : {}),
+			...(brief !== undefined ? { brief } : {}),
+			...(estSessions !== undefined ? { est_sessions: estSessions } : {}),
+		},
+	};
+}
+
+/**
+ * Turns the labels chunks depend on into chunk ids (REQ-PS-12, -13, -29).
+ *
+ * A number that names no chunk is kept and reported: a plan split over several
+ * files names ids it cannot define, and deleting a correct dependency is worse
+ * than surfacing a suspicious one. When chunks are numbered in order it is
+ * reported but not kept, because the same number now means another chunk.
+ *
+ * @param built - The chunks, in document order.
+ * @param inOrder - Whether they are numbered in document order.
+ * @param warnings - Warning sink, appended to in place.
+ * @returns The chunks with `depends_on` filled in.
+ */
+function resolveDependencies(
+	built: readonly Built[],
+	inOrder: boolean,
+	warnings: string[],
+): PlanChunk[] {
+	const number = (label: string): number => Number.parseFloat(label.replace(/^[A-Za-z]/, ""));
+	const first = new Map<string, number>();
+	for (const { label, chunk } of built) {
+		const key = label?.toUpperCase();
+		if (key !== undefined && !first.has(key)) first.set(key, chunk.chunk_id);
+	}
+	/** The latest chunk above the current one with each label. */
+	const above = new Map<string, number>();
+	const known = new Set(built.map((b) => b.chunk.chunk_id));
+	return built.map(({ chunk, dependsOn, label: own }) => {
+		const ids: number[] = [];
+		const unknown: string[] = [];
+		for (const label of dependsOn) {
+			const key = label.toUpperCase();
+			const target = above.get(key) ?? first.get(key);
+			if (target !== undefined) {
+				ids.push(target);
+			} else if (!inOrder && known.has(number(label))) {
+				ids.push(number(label));
+			} else if (isRepresentableChunkId(number(label))) {
+				unknown.push(String(number(label)));
+				if (!inOrder) ids.push(number(label));
 			}
 		}
-
-		estSessions ??= parseEstSessions(line);
-	}
-
-	return { tasks, dependsOn, estSessions };
-}
-
-/**
- * Count the task checkboxes in a section, for exclusion reporting.
- *
- * @param section - The section to count.
- * @returns The number of task lines it contains.
- */
-function countTasks(section: Section): number {
-	return section.bodyLines.filter((line) => parseTaskLine(line.trimmed) !== undefined).length;
-}
-
-/**
- * Report parent-heading sections that hold work.
- *
- * A heading shallower than the split depth is never a chunk. It is reported
- * only when it carries tasks, which is what separates a document title
- * (`# Roadmap`) from a section whose work would otherwise vanish.
- *
- * @param allSections - Every section, including parent headings.
- * @returns Exclusions for the parent sections that carry tasks.
- */
-function collectParentExclusions(allSections: readonly Section[]): ExcludedSection[] {
-	const exclusions: ExcludedSection[] = [];
-
-	for (const parent of allSections) {
-		if (parent.atSplitDepth) {
-			continue;
+		if (unknown.length > 0) {
+			warnings.push(
+				`Chunk ${chunk.chunk_id} ("${chunk.title}") depends on ${unknown.join(", ")}, which this plan does not define.`,
+			);
 		}
-		const taskCount = countTasks(parent);
-		if (taskCount > 0) {
-			exclusions.push({
-				heading: parent.heading,
-				line: parent.line,
-				taskCount,
-				reason: "no-position-declared",
-			});
-		}
-	}
-
-	return exclusions;
+		if (own !== undefined) above.set(own.toUpperCase(), chunk.chunk_id);
+		return { ...chunk, depends_on: ids };
+	});
 }
 
-// ---------------------------------------------------------------------------
-// The source
-// ---------------------------------------------------------------------------
-
 /**
- * Parse a plan document by splitting it on its dominant heading depth.
+ * Parse a plan document by splitting it on the headings that carry its chunks.
  *
  * @param content - The raw plan document.
  * @returns The chunks, the sections excluded from them, and any warnings.
  */
 function parse(content: string): PlanParseResult {
-	const census = censusDepths(content);
-	const splitDepth = chooseSplitDepth(census);
-	if (splitDepth === undefined) {
+	const lines = scanLines(content);
+	const headings = listHeadings(lines);
+	if (headings.length === 0) {
 		return { chunks: [], excluded: [], warnings: [] };
 	}
 
-	const allSections = collectSections(content, splitDepth);
-	const sections = allSections.filter((s) => s.atSplitDepth);
-	const declaredMode = sections.some((s) => s.declaredValue !== undefined);
+	const group = chooseGroup(headings, lines);
+	const depth = group?.depth ?? plainDepth(headings);
+	const inOrder = group !== undefined && needsOrder(group);
+	const sections = splitAt(headings, lines, depth);
+	const numbered = numberSections(sections, group, depth, inOrder);
 
-	const nouns = sections
-		.map((s) => parseDeclaredPosition(s.heading)?.noun)
-		.filter((noun): noun is string => noun !== undefined);
-	const dependsPattern = buildDependsPattern(nouns);
-
-	const chunks: PlanChunk[] = [];
-	const excluded: ExcludedSection[] = collectParentExclusions(allSections);
-	const warnings: string[] = [];
-	let ordinal = 0;
-
-	for (const section of sections) {
-		if (declaredMode && section.declaredValue === undefined) {
-			// Scaffolding such as "## Overview" among "## Chunk N" headings.
-			excluded.push({
-				heading: section.heading,
-				line: section.line,
-				taskCount: countTasks(section),
-				reason: "no-position-declared",
-			});
-			continue;
-		}
-
-		if (section.declaredValue !== undefined && !isRepresentableChunkId(section.declaredValue)) {
-			// A declared id the schema cannot hold, such as "Chunk 0". Excluded
-			// rather than renumbered, so the heading means the same thing in
-			// every document that contains it.
-			excluded.push({
-				heading: section.heading,
-				line: section.line,
-				taskCount: countTasks(section),
-				reason: "unrepresentable-id",
-			});
-			continue;
-		}
-
-		ordinal++;
-		const { tasks, dependsOn, estSessions } = readBody(section, dependsPattern);
-		const files = extractFileRefs(section.bodyLines);
-		const brief = extractBrief(section.bodyLines, {
-			keepCheckboxes: numberedTasks(section.bodyLines) !== undefined,
-		});
-		const base: PlanChunk = {
-			chunk_id: section.declaredValue ?? ordinal,
-			title: section.declaredTitle ?? section.heading,
-			depends_on: dependsOn,
-			tasks,
-			// Absent rather than empty, so a plan naming no files writes no key.
-			...(files.length > 0 ? { files } : {}),
-			...(brief !== undefined ? { brief } : {}),
-		};
-		chunks.push(estSessions === undefined ? base : { ...base, est_sessions: estSessions });
+	const members = new Set(group?.members);
+	const built = numbered.map((s) => buildChunk(s, members.has(s.heading)));
+	const warnings = inOrder
+		? [
+				"The plan's own numbers repeat or are letters, so its chunks are numbered in document order. Each title keeps the plan's heading.",
+			]
+		: [];
+	const zero = inOrder ? undefined : numbered.find((s) => s.heading.position?.value === 0);
+	if (zero !== undefined && members.has(zero.heading)) {
+		warnings.push(
+			`"${zero.title}" is stored as chunk ${String(zero.id)}, because 0 marks files that are always loaded.`,
+		);
 	}
-
-	reportDanglingDependencies(chunks, warnings);
-	// Parent-heading exclusions are gathered before the split-depth ones, so
-	// sort back into document order for reporting.
-	excluded.sort((a, b) => a.line - b.line);
-	return { chunks, excluded, warnings };
-}
-
-/**
- * Report dependencies naming chunk ids this document does not define.
- *
- * Reported, never removed. A plan split into `PLAN_N.md` files has one chunk
- * per file, so a single-chunk document names ids it cannot contain by
- * construction, and plans legitimately depend on chunks living in a sibling
- * document. The parser cannot distinguish that from a typo, and silently
- * deleting a correct dependency is worse than surfacing a suspicious one.
- *
- * @param chunks - The parsed chunks.
- * @param warnings - Warning sink, appended to in place.
- */
-function reportDanglingDependencies(chunks: readonly PlanChunk[], warnings: string[]): void {
-	const defined = new Set(chunks.map((c) => c.chunk_id));
-
-	for (const chunk of chunks) {
-		const dangling = chunk.depends_on.filter((id) => !defined.has(id));
-		if (dangling.length > 0) {
-			warnings.push(
-				`Chunk ${chunk.chunk_id} ("${chunk.title}") depends on ${dangling.join(", ")}, which this plan does not define.`,
-			);
-		}
-	}
+	return {
+		chunks: resolveDependencies(built, inOrder, warnings),
+		excluded: listExcluded(sections, numbered, depth),
+		warnings,
+		taskOrigins: new Map(
+			built.flatMap((b) => (b.origin === undefined ? [] : [[b.chunk.chunk_id, b.origin]])),
+		),
+	};
 }
 
 /**
@@ -382,39 +342,35 @@ function reportDanglingDependencies(chunks: readonly PlanChunk[], warnings: stri
  * @returns The confidence and its reason.
  */
 function detect(content: string): PlanSourceDetection {
-	const census = censusDepths(content);
-	const splitDepth = chooseSplitDepth(census);
-	if (splitDepth === undefined) {
+	const lines = scanLines(content);
+	const headings = listHeadings(lines);
+	if (headings.length === 0) {
 		return { confidence: 0, reason: "no headings" };
 	}
 
-	const entry = census.get(splitDepth);
-	const depthLabel = `h${splitDepth}`;
-
-	if ((entry?.declaring ?? 0) > 0) {
-		return {
-			confidence: 0.95,
-			reason: `${entry?.declaring ?? 0} numbered ${depthLabel} heading(s)`,
-		};
+	const group = chooseGroup(headings, lines);
+	if (group !== undefined) {
+		const kind = group.depth > 6 ? "bold line" : `h${group.depth} heading`;
+		return { confidence: 0.95, reason: `${group.members.length} numbered ${kind}(s)` };
 	}
 
-	if ((entry?.count ?? 0) > 1) {
-		return { confidence: 0.6, reason: `${entry?.count ?? 0} ${depthLabel} headings` };
+	const depth = plainDepth(headings);
+	const count = headings.filter((h) => h.depth === depth).length;
+	if (count > 1) {
+		return { confidence: 0.6, reason: `${count} h${depth} headings` };
 	}
 
-	const hasTasks = scanLines(content).some(
-		(line) => !line.inFence && parseTaskLine(line.trimmed) !== undefined,
-	);
+	const hasTasks = lines.some((l) => !l.inFence && parseTaskLine(l.trimmed) !== undefined);
 	return hasTasks
-		? { confidence: 0.4, reason: `single ${depthLabel} heading with tasks` }
-		: { confidence: 0, reason: `single ${depthLabel} heading, no tasks` };
+		? { confidence: 0.4, reason: `single h${depth} heading with tasks` }
+		: { confidence: 0, reason: `single h${depth} heading, no tasks` };
 }
 
 /**
  * Plan source for heading-structured markdown documents.
  *
- * Handles the original `## Chunk N` dialect plus any heading depth and every
- * position noun in `POSITION_NOUNS`.
+ * Handles the original `## Chunk N` dialect plus any heading depth, every noun
+ * in `POSITION_NOUNS`, letter codes, and bold lines used as headings.
  */
 export const HeadingPlanSource: PlanSource = {
 	name: "headings",

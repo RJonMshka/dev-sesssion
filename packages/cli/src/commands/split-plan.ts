@@ -13,7 +13,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { confirm, log, spinner } from "@clack/prompts";
 import type { BoundaryResult, PlanChunk, PlanIngestResult } from "@dev-session/core";
-import { describeExclusion, formatCandidates, PlanParser, parsePlan } from "@dev-session/core";
+import {
+	describeExclusion,
+	describeTasks,
+	formatCandidates,
+	losesWork,
+	PlanParser,
+	parsePlan,
+} from "@dev-session/core";
 import type { ValidatedPath } from "@dev-session/security";
 import { AtomicWriter, CliError, isParseError, PathValidator } from "@dev-session/security";
 import { dryRunWrite } from "../utils/dry-run.js";
@@ -109,7 +116,7 @@ export async function splitPlan(
 	// REQ-PS-11 — a skipped section carrying tasks is work the user would
 	// otherwise lose without any diagnostic.
 	for (const excluded of result.excluded) {
-		if (excluded.taskCount > 0) {
+		if (losesWork(excluded)) {
 			// REQ-PS-20 — say which reason applies; "Phase 0" declares a number.
 			const why = describeExclusion(excluded.reason);
 			log.warn(
@@ -127,10 +134,8 @@ export async function splitPlan(
 
 	log.info(`Detected ${chunks.length} chunk${chunks.length === 1 ? "" : "s"}:`);
 	for (const chunk of chunks) {
-		const taskCount = chunk.tasks.length;
-		log.message(
-			`  ${chunk.chunk_id}. ${chunk.title} (${taskCount} task${taskCount === 1 ? "" : "s"})`,
-		);
+		const tasks = describeTasks(chunk.tasks.length, result.taskOrigins?.get(chunk.chunk_id));
+		log.message(`  ${chunk.chunk_id}. ${chunk.title} (${tasks})`);
 	}
 
 	// --- Confirm unless --yes ---
@@ -163,9 +168,7 @@ export async function splitPlan(
 	}
 
 	if (!options.dryRun) {
-		log.success(
-			`Split into ${filesWritten} chunk${filesWritten === 1 ? "" : "s"}. Active chunk: PLAN_1.md`,
-		);
+		log.success(`Split into ${filesWritten} chunk${filesWritten === 1 ? "" : "s"}.`);
 	}
 
 	return { chunks, filesWritten };

@@ -48,7 +48,7 @@ export interface FinalWriteOptions {
 	 * absent, whatever `ai-index.yaml` is on disk is used.
 	 */
 	readonly index?: AiIndex | null;
-	/** The chunk to start at; the lowest-numbered when absent (REQ-RUN-27). */
+	/** The chunk to start at; the first with work left when absent (REQ-RUN-27, -40). */
 	readonly startChunk?: number;
 }
 
