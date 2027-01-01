@@ -28,6 +28,14 @@
 | [releasing.md](releasing.md) | The semantic-release pipeline, pre-merge checks, post-publish smoke test |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Setup, branch and commit conventions, PR expectations |
 
+## Ideas
+
+Parked ideas for related projects. Nothing here is planned work for this repo.
+
+| Doc | What it covers |
+|---|---|
+| [ideas/plan-runner.md](ideas/plan-runner.md) | A separate runner that works through a plan with the coding agent you already have, and the 2026 tools it would compete with |
+
 ## History
 
 [archive/](archive/README.md) — the superseded v1 and v2 plans, and the running
